@@ -295,3 +295,9 @@ body.financeiro:not(.entry) {
  .points-grid { grid-template-columns: 1fr; }
  .finance-nav > button { font-size: .67rem; }
 }
+
+
+.points-qualification { width: 100%; display: grid; gap: 4px; background: #f5f3e9; border: 1px solid #e8e3cf; border-radius: 12px; padding: 10px; }
+.points-qualification > span { color: #746b52; font-size: .68rem; }
+.points-qualification strong { font-variant-numeric: tabular-nums; letter-spacing: -.025em; font-size: 1.12rem; }
+.points-qualification small { font-size: .68rem; line-height: 1.35; color: #746b52; }
