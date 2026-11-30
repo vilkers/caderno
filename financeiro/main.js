@@ -410,7 +410,16 @@ function pointsPanel(programs) {
         el('strong', { text: item.balance === null ? 'A confirmar' : pointNumber(item.balance) }),
         el('span', { text: item.balance === null ? 'saldo ainda não informado' : item.kind === 'miles' ? 'milhas' : 'pontos' }),
       ]),
+      ...(Number.isSafeInteger(item.qualifyingPoints) ? [
+        el('div.points-qualification', {}, [
+          el('span', { text: 'Pontos qualificáveis' }),
+          el('strong', { text: pointNumber(item.qualifyingPoints) }),
+          item.nextTier && Number.isSafeInteger(item.pointsToNextTier)
+            ? el('small', { text: 'Faltam ' + pointNumber(item.pointsToNextTier) + ' para ' + item.nextTier }) : null,
+        ]),
+      ] : []),
       ...tags.map(tag => el('span.points-chip', { text: tag })),
+      item.milesExpiration ? el('span.points-chip', { text: 'Milhas: ' + item.milesExpiration.toLowerCase() }) : null,
       item.updatedAt ? el('small.points-updated', { text: 'Atualizado em ' + item.updatedAt.slice(8, 10) + '/' + item.updatedAt.slice(5, 7) }) : null,
     ]);
   });
@@ -426,7 +435,7 @@ function pointsPanel(programs) {
       el('div', {}, [el('strong', { text: String(missing.length) }), el('span', { text: 'a confirmar' })]),
     ]),
     el('div.points-grid', {}, cards),
-    el('p.points-footnote', { text: 'O saldo LATAM Pass ainda não foi informado. Os valores são um retrato dos prints e não são sincronizados automaticamente com os bancos.' }),
+    el('p.points-footnote', { text: 'Milhas resgatáveis e pontos qualificáveis são saldos diferentes. Estes dados vêm dos prints e não são sincronizados automaticamente com os programas.' }),
   ]);
 }
 
