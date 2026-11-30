@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { monthOverview } from '../financeiro/overview.js';
+import { monthOverview, pendingReceivablesThrough } from '../financeiro/overview.js';
 import { centralWalletPlan } from '../js/store.js';
 
 const wallet = {
@@ -31,4 +31,22 @@ delete wallet.payments[0].funding;
 assert.equal(monthOverview(centralWalletPlan(wallet)).net, -43000n);
 wallet.payments[2].funding = 'investment';
 assert.throws(() => centralWalletPlan(wallet), /Origem de pagamento inválida/);
+
+const delayed = {
+  ...plan,
+  date: '2026-07-02',
+  paymentMonth: '2026-07',
+  receivables: [
+    ...plan.receivables,
+    { id: 'em-dia', amountCents: 40000, date: '2026-07-05', status: 'pending' },
+    { id: 'ja-recebido', amountCents: 30000, date: '2026-06-21', status: 'received' },
+    { id: 'sem-data', amountCents: 20000, date: null, status: 'pending' },
+    { id: 'proximo-mes', amountCents: 10000, date: '2026-08-01', status: 'pending' },
+  ],
+};
+assert.deepEqual(pendingReceivablesThrough(delayed, '2026-07').map(item => item.id), ['renda', 'em-dia']);
+assert.equal(monthOverview(delayed).previousPendingIncome, 50000n);
+assert.equal(monthOverview(delayed).income.pending, 40000n);
+assert.equal(monthOverview(delayed).net, 90000n);
+assert.equal(monthOverview(delayed, '2026-06').previousPendingIncome, 0n);
 console.log('Fluxo do Grana passou: despesas pagas com resgate, lançamentos antigos e previsão por mês.');

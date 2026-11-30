@@ -15,6 +15,11 @@ export function parseCents(value) {
 
 export const sumCents = items => items.reduce((total, item) => total + BigInt(item.amountCents ?? 0), 0n);
 
+export function pendingReceivablesThrough(wallet, month) {
+  return wallet.receivables.filter(item =>
+    item.status === 'pending' && item.date && item.date.slice(0, 7) <= month);
+}
+
 function byState(items) {
   const pending = sumCents(items.filter(item => item.status === 'pending'));
   const settled = sumCents(items.filter(item => item.status !== 'pending'));
@@ -29,13 +34,16 @@ export function monthOverview(wallet, month = wallet.paymentMonth) {
   const largestPayments = paymentsByValue.slice(0, 5);
   const otherPayments = sumCents(paymentsByValue.slice(5));
   const income = byState(incomes);
+  const previousPendingIncome = sumCents(pendingReceivablesThrough(wallet, month)
+    .filter(item => item.date.slice(0, 7) < month));
   const expenses = byState(knownPayments);
   const investmentFunding = sumCents(knownPayments.filter(item => item.status === 'paid' && item.funding === 'investment'));
   return {
     income,
+    previousPendingIncome,
     expenses,
     investmentFunding,
-    net: income.total + investmentFunding - expenses.total,
+    net: income.total + previousPendingIncome + investmentFunding - expenses.total,
     largestPayments,
     otherPayments,
     undatedIncome: wallet.receivables.filter(item => !item.date).length,

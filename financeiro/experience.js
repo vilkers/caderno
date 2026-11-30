@@ -1,5 +1,6 @@
 import { el, humanDay, monthLabel, todayKey } from '../js/utils.js';
 import { subscriptionGroups } from './subscriptions.js';
+import { pendingReceivablesThrough, sumCents } from './overview.js';
 
 export const currencies = { BRL: 'Real · BRL', USD: 'Dólar · USD', EUR: 'Euro · EUR' };
 const templates = Object.keys(currencies).map(currency => [currency,
@@ -15,14 +16,14 @@ export function money(cents, currency = 'BRL') {
 const portion = (amount, sum) => sum ? Number(amount * 10000n / sum) / 100 : 0;
 
 export function river(wallet, overview, month = wallet.paymentMonth) {
-  const { income, expenses, investmentFunding, net } = overview;
-  if (income.total === 0n && expenses.total === 0n) {
+  const { income, previousPendingIncome, expenses, investmentFunding, net } = overview;
+  const inflows = income.total + previousPendingIncome + investmentFunding;
+  if (inflows === 0n && expenses.total === 0n) {
     return el('section.panel.stack', {}, [
       el('div.view-heading', {}, [el('h2', { text: 'Fluxo de ' + monthLabel(month) }), el('span.finance-period', { text: 'Sem fechamento' })]),
       el('p.finance-hint', { text: 'Sem entradas ou saídas completas registradas neste mês. O saldo confirmado aparece acima e não é alterado por esta visualização.' }),
     ]);
   }
-  const inflows = income.total + investmentFunding;
   const remaining = net > 0n ? net : 0n;
   const cover = expenses.total > inflows ? expenses.total : inflows;
   const series = [
@@ -51,6 +52,10 @@ export function river(wallet, overview, month = wallet.paymentMonth) {
     el('strong.finance-net' + (net < 0n ? '.negative' : ''), { text: money(net) }),
     el('div.river', {}, [
       el('div.river-in', {}, [el('span', { text: 'Rendas do mês' }), el('strong', { text: money(income.total) })]),
+      previousPendingIncome > 0n ? el('div.river-in', {}, [
+        el('span', { text: 'A receber de meses anteriores' }),
+        el('strong', { text: money(previousPendingIncome) }),
+      ]) : null,
       investmentFunding > 0n ? el('div.river-in', {}, [
         el('span', { text: 'Resgates usados em despesas' }), el('strong', { text: money(investmentFunding) }),
       ]) : null,
@@ -59,9 +64,7 @@ export function river(wallet, overview, month = wallet.paymentMonth) {
         el('span', { text: label }), el('strong', { text: label === 'Projeção' ? money(net) : money(value) }),
       ]))),
     ]),
-    el('p.finance-hint', { text: investmentFunding > 0n
-      ? 'Rendas do mês mais resgates usados em despesas, menos despesas pagas e previstas.'
-      : 'Rendas registradas no mês menos despesas pagas e previstas.' }),
+    el('p.finance-hint', { text: 'Entradas acima menos despesas pagas e previstas no mês.' }),
   ]);
 }
 
@@ -99,17 +102,14 @@ export function spendingCalendar(wallet, month = wallet.paymentMonth) {
 
 export function projectedBalances(wallet, month = wallet.paymentMonth) {
   const closingDate = month + '-31';
-  // A posição em conta já contém todos os lançamentos liquidados até wallet.date.
-  // Somar pendências a partir da data de referência, inclusive no próprio dia,
-  // se ainda não tiverem sido recebidas/pagas. Excluir lançamentos já liquidados.
-  const futureIncomes = wallet.receivables.filter(item => item.status === 'pending'
-    && item.date && item.date >= wallet.date && item.date <= closingDate);
+  // Recebimentos pendentes continuam previstos mesmo após a data original.
+  const futureIncomes = pendingReceivablesThrough(wallet, month);
   const futurePayments = wallet.payments.filter(item => item.status === 'pending'
     && item.amountCents !== null && item.date && item.date >= wallet.date && item.date <= closingDate);
   const undatedPayments = wallet.payments.filter(item => item.status === 'pending'
     && item.amountCents !== null && !item.date
     && (item.month || wallet.paymentMonth) <= month);
-  const projectedIncome = futureIncomes.reduce((sum, item) => sum + BigInt(item.amountCents), 0n);
+  const projectedIncome = sumCents(futureIncomes);
   const projectedExpenses = [...futurePayments, ...undatedPayments].reduce((sum, item) => sum + BigInt(item.amountCents), 0n);
   const balance = BigInt(wallet.balance);
   const invested = BigInt(wallet.invested);
@@ -142,7 +142,7 @@ export function projectedBalances(wallet, month = wallet.paymentMonth) {
       el('div', {}, [el('span', { text: 'Recebimentos considerados no cenário' }), el('strong', { text: '+ ' + money(projectedIncome) })]),
       ...futureIncomes.filter(item => item.assured === true).map(item =>
         el('div.projected-assured-item', {}, [
-          el('span', { text: '↳ ' + item.title + ' · considerado recebido' }),
+          el('span', { text: '↳ ' + item.title + ' · a receber' }),
           el('strong', { text: money(item.amountCents) }),
         ])),
       el('div', {}, [el('span', { text: 'Contas pendentes com valor' }), el('strong', { text: '− ' + money(projectedExpenses) })]),
@@ -153,7 +153,7 @@ export function projectedBalances(wallet, month = wallet.paymentMonth) {
       el('div', {}, [el('span', { text: 'Conta' }), el('strong', { text: money(closing - uncertainTotal) })]),
       el('div', {}, [el('span', { text: 'Patrimônio' }), el('strong', { text: money(closing + investedClosing - uncertainTotal) })]),
     ]) : null,
-    el('p.projected-note', { text: (assured.length ? 'O cenário de dezembro já inclui como recebidos: ' + assured.map(item => item.title).join(' e ') + '. Ainda não estão creditados no saldo atual. ' : '') + (missing.length
+    el('p.projected-note', { text: (assured.length ? 'Recebimentos pendentes incluídos na projeção: ' + assured.map(item => item.title).join(' e ') + '. ' : '') + (missing.length
       ? 'Ainda não inclui ' + missing.map(item => item.title).join(', ') + ' (sem valor definido). Aplicações transferem dinheiro entre conta e investimentos, sem alterar o patrimônio. Assinaturas não são somadas novamente às faturas.'
       : 'Valores dependem de recebimentos e pagamentos efetivos. Assinaturas não são duplicadas nas faturas.') }),
   ]);
@@ -162,12 +162,12 @@ export function projectedBalances(wallet, month = wallet.paymentMonth) {
 
 export function reserveForecast(wallet, month = wallet.paymentMonth) {
   const cutoff = month + '-31';
-  const incomes = wallet.receivables.filter(item => item.status === 'pending' && item.date && item.date >= wallet.date && item.date <= cutoff);
+  const incomes = pendingReceivablesThrough(wallet, month);
   const expenses = wallet.payments.filter(item => item.status === 'pending' && item.amountCents !== null &&
     ((item.date && item.date >= wallet.date && item.date <= cutoff) || (!item.date && (item.month || wallet.paymentMonth) <= month)));
   const transfers = (wallet.transfers || []).filter(item => item.status === 'planned'
     && ((item.date && item.date >= wallet.date && item.date <= cutoff) || (!item.date && item.month <= month)));
-  const upcomingIncome = incomes.reduce((sum, item) => sum + BigInt(item.amountCents), 0n);
+  const upcomingIncome = sumCents(incomes);
   const upcomingBills = expenses.reduce((sum, item) => sum + BigInt(item.amountCents), 0n);
   const applications = transfers.reduce((sum, item) => sum + BigInt(item.amountCents), 0n);
   const finalCash = BigInt(wallet.balance) + upcomingIncome - upcomingBills - applications;
@@ -190,7 +190,7 @@ export function reserveForecast(wallet, month = wallet.paymentMonth) {
       applications > 0n ? el('div', {}, [el('span', { text: 'Aplicações planejadas' }), el('strong', { text: money(applications) })]) : null,
     ]),
     unknown.length ? el('p.reserve-warning', { text: 'A completar: ' + unknown.map(item => item.title).join(', ') + '.' }) : null,
-    el('p.reserve-footnote', { text: 'Neste cenário, On Filmes e salário são considerados já recebidos para calcular o caixa de dezembro; o saldo de hoje não muda. Aplicação não é despesa.' }),
+    el('p.reserve-footnote', { text: 'O caixa projetado soma as entradas pendentes com data prevista até o fim do mês.' }),
   ]);
 }
 

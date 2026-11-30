@@ -441,6 +441,8 @@ function pointsPanel(programs) {
 
 function showWallet(wallet, message = '') {
   const month = selectedMonth;
+  const currentMonth = todayKey().slice(0, 7);
+  const showForecast = month > currentMonth || (month === currentMonth && month === wallet.paymentMonth);
   const overview = monthOverview(wallet, month);
   const feedback = el('p.status.wallet-feedback', { id: 'wallet-feedback', role: 'status', tabindex: -1, text: message });
   const refresh = el('button', { type: 'button', text: 'Atualizar Carteira', onclick: async () => {
@@ -506,8 +508,8 @@ function showWallet(wallet, message = '') {
               el('small', { text: item.status === 'planned' ? 'Editar / confirmar ›' : 'Concluída' })]),
           ])),
       ]),
-      month > todayKey().slice(0, 7) ? projectedBalances(wallet, month) : null,
-      month > todayKey().slice(0, 7) ? reserveForecast(wallet, month) : null,
+      showForecast ? projectedBalances(wallet, month) : null,
+      showForecast ? reserveForecast(wallet, month) : null,
       river(wallet, overview, month),
       overview.expenses.total > 0n ? spendingCalendar(wallet, month) : null,
       spendingBreakdown(wallet, month),
