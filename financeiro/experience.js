@@ -15,14 +15,14 @@ export function money(cents, currency = 'BRL') {
 const portion = (amount, sum) => sum ? Number(amount * 10000n / sum) / 100 : 0;
 
 export function river(wallet, overview, month = wallet.paymentMonth) {
-  const { income, expenses, investmentFunding, net } = overview;
-  if (income.total === 0n && expenses.total === 0n) {
+  const { income, previousPendingIncome, expenses, investmentFunding, net } = overview;
+  const inflows = income.total + previousPendingIncome + investmentFunding;
+  if (inflows === 0n && expenses.total === 0n) {
     return el('section.panel.stack', {}, [
       el('div.view-heading', {}, [el('h2', { text: 'Fluxo de ' + monthLabel(month) }), el('span.finance-period', { text: 'Sem fechamento' })]),
       el('p.finance-hint', { text: 'Sem entradas ou saídas completas registradas neste mês. O saldo confirmado aparece acima e não é alterado por esta visualização.' }),
     ]);
   }
-  const inflows = income.total + investmentFunding;
   const remaining = net > 0n ? net : 0n;
   const cover = expenses.total > inflows ? expenses.total : inflows;
   const series = [
@@ -45,12 +45,16 @@ export function river(wallet, overview, month = wallet.paymentMonth) {
   });
   return el('section.finance-hero', { 'aria-label': 'Fluxo das entradas e saídas do mês' }, [
     el('div.finance-title', {}, [
-      el('div', {}, [el('p.finance-caption', { text: monthLabel(wallet.paymentMonth) }), el('h2', { text: 'Fluxo do mês' })]),
+      el('div', {}, [el('p.finance-caption', { text: monthLabel(month) }), el('h2', { text: 'Fluxo do mês' })]),
       el('span.finance-period', { text: 'Projeção' }),
     ]),
     el('strong.finance-net' + (net < 0n ? '.negative' : ''), { text: money(net) }),
     el('div.river', {}, [
       el('div.river-in', {}, [el('span', { text: 'Rendas do mês' }), el('strong', { text: money(income.total) })]),
+      previousPendingIncome > 0n ? el('div.river-in', {}, [
+        el('span', { text: 'A receber de meses anteriores' }),
+        el('strong', { text: money(previousPendingIncome) }),
+      ]) : null,
       investmentFunding > 0n ? el('div.river-in', {}, [
         el('span', { text: 'Resgates usados em despesas' }), el('strong', { text: money(investmentFunding) }),
       ]) : null,
@@ -59,9 +63,7 @@ export function river(wallet, overview, month = wallet.paymentMonth) {
         el('span', { text: label }), el('strong', { text: label === 'Projeção' ? money(net) : money(value) }),
       ]))),
     ]),
-    el('p.finance-hint', { text: investmentFunding > 0n
-      ? 'Rendas do mês mais resgates usados em despesas, menos despesas pagas e previstas.'
-      : 'Rendas registradas no mês menos despesas pagas e previstas.' }),
+    el('p.finance-hint', { text: 'Entradas acima menos despesas pagas e previstas no mês.' }),
   ]);
 }
 
