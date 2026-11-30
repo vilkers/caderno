@@ -370,6 +370,66 @@ function editSubscription(wallet, selected, from) {
   dialog.showModal();
 }
 
+const programBrand = {
+  livelo: { domain: 'livelo.com.br', monogram: 'L', color: '#e6007e' },
+  btg: { domain: 'btgpactual.com', monogram: 'BTG', color: '#17448f' },
+  itau: { domain: 'itau.com.br', monogram: 'I', color: '#ed6b00' },
+  smiles: { domain: 'smiles.com.br', monogram: 'S', color: '#fa6928' },
+  latam: { domain: 'latamairlines.com', monogram: 'LA', color: '#a31d36' },
+};
+const pointNumber = value => new Intl.NumberFormat('pt-BR').format(value);
+
+function pointsPanel(programs) {
+  const known = programs.filter(item => item.balance !== null);
+  const missing = programs.filter(item => item.balance === null);
+  const cards = programs.map(item => {
+    const brand = programBrand[item.id] || { domain: '', monogram: item.name.slice(0, 2), color: '#52656f' };
+    const mark = el('span.points-brandmark', { style: { '--program-color': brand.color } }, [
+      el('span.points-monogram', { text: brand.monogram }),
+      ...(brand.domain ? [el('img', {
+        src: 'https://www.google.com/s2/favicons?domain=' + brand.domain + '&sz=128',
+        alt: '', loading: 'lazy',
+        onerror: event => { event.currentTarget.style.display = 'none'; },
+      })] : []),
+    ]);
+    const tags = [
+      item.club ? item.club + (item.monthlyBonus ? ' · +' + pointNumber(item.monthlyBonus) + '/mês' : '') : null,
+      item.tier ? 'Categoria ' + item.tier : null,
+      item.card || null,
+      item.status === 'Ativo' ? 'Programa ativo' : null,
+    ].filter(Boolean);
+    return el('article.points-card', {}, [
+      el('div.points-card-head', {}, [
+        mark,
+        el('div.points-card-name', {}, [
+          el('strong', { text: item.name }),
+          el('small', { text: item.kind === 'miles' ? 'Programa de milhas' : 'Programa de pontos' }),
+        ]),
+      ]),
+      el('div.points-card-value', {}, [
+        el('strong', { text: item.balance === null ? 'A confirmar' : pointNumber(item.balance) }),
+        el('span', { text: item.balance === null ? 'saldo ainda não informado' : item.kind === 'miles' ? 'milhas' : 'pontos' }),
+      ]),
+      ...tags.map(tag => el('span.points-chip', { text: tag })),
+      item.updatedAt ? el('small.points-updated', { text: 'Atualizado em ' + item.updatedAt.slice(8, 10) + '/' + item.updatedAt.slice(5, 7) }) : null,
+    ]);
+  });
+  return el('section.stack.points-page', { 'aria-label': 'Pontos e milhas' }, [
+    el('div.points-intro', {}, [
+      el('p.eyebrow', { text: 'CARTEIRA DE RECOMPENSAS' }),
+      el('h2', { text: 'Pontos & Milhas' }),
+      el('p', { text: 'Saldos informados dos seus programas. Pontos e milhas não são convertidos em reais nem somados entre programas.' }),
+    ]),
+    el('div.points-statline', {}, [
+      el('div', {}, [el('strong', { text: String(programs.length) }), el('span', { text: 'programas' })]),
+      el('div', {}, [el('strong', { text: String(known.length) }), el('span', { text: 'com saldo' })]),
+      el('div', {}, [el('strong', { text: String(missing.length) }), el('span', { text: 'a confirmar' })]),
+    ]),
+    el('div.points-grid', {}, cards),
+    el('p.points-footnote', { text: 'O saldo LATAM Pass ainda não foi informado. Os valores são um retrato dos prints e não são sincronizados automaticamente com os bancos.' }),
+  ]);
+}
+
 function showWallet(wallet, message = '') {
   const month = selectedMonth;
   const overview = monthOverview(wallet, month);
@@ -406,7 +466,9 @@ function showWallet(wallet, message = '') {
     return button;
   }
   let content;
-  if (view === 'assinaturas') {
+  if (view === 'pontos') {
+    content = pointsPanel(wallet.loyaltyPrograms || []);
+  } else if (view === 'assinaturas') {
     content = subscriptions(wallet.subscriptions, (item, trigger) => editSubscription(wallet, item, trigger));
   } else if (view === 'movimentos') {
     content = movements(wallet, movementFilter, filter => { movementFilter = filter; showWallet(wallet); }, () => { launcher.open = true; launcher.querySelector('button')?.focus(); }, item => openWalletEntry(wallet, 'payments', app.querySelector('.finance-nav'), item), item => openWalletEntry(wallet, 'receivables', app.querySelector('.finance-nav'), item), month);
@@ -471,7 +533,7 @@ function showWallet(wallet, message = '') {
       ]),
     ]);
   }
-  const destinations = [['fluxo', 'Fluxo'], ['movimentos', 'Movimentos'], ['assinaturas', 'Assinaturas']];
+  const destinations = [['fluxo', 'Fluxo'], ['movimentos', 'Movimentos'], ['assinaturas', 'Assinaturas'], ['pontos', 'Pontos']];
   const dock = el('div.finance-dock', {}, [
     el('nav.finance-nav', { 'aria-label': 'Seções do Grana' }, destinations.map(([id, label]) =>
       el('button.nav-' + id, { type: 'button', text: label, 'aria-current': view === id ? 'page' : null, onclick: () => {
@@ -484,7 +546,7 @@ function showWallet(wallet, message = '') {
     launcher,
   ]);
   // Deslizar entre meses apenas na área de conteúdo, sem interferir no scroll vertical.
-  if (view !== 'assinaturas') {
+  if (view === 'fluxo' || view === 'movimentos') {
     let start = null;
     content.addEventListener('touchstart', e => {
       if (e.touches.length === 1 && !e.target.closest('input, button, select, dialog, details')) {
@@ -502,7 +564,7 @@ function showWallet(wallet, message = '') {
     }, { passive: true });
   }
   render(el('div.stack.wallet-layout', {}, [
-    feedback, view !== 'assinaturas' ? monthNav : null, content,
+    feedback, view === 'fluxo' || view === 'movimentos' ? monthNav : null, content,
     el('details.finance-settings', {}, [
       el('summary', { text: 'Carteira e acesso' }),
       el('div.actions.wallet-footer', {}, [refresh, facePassword && !biometria.armada(FACE_KEY) ? faceSetupButton(feedback) : null,
