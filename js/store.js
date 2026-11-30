@@ -867,12 +867,28 @@ export function centralWalletPlan(data) {
     && data.cashAccounts.reduce((sum, entry) => sum + entry.amountCents, 0) === balance
     ? data.cashAccounts.map(entry => ({ id: entry.id, label: entry.label,
       amountCents: entry.amountCents, estimated: entry.estimated === true })) : [];
+  const loyaltyPrograms = Array.isArray(data.loyaltyPrograms) && data.loyaltyPrograms.length <= 20
+    ? data.loyaltyPrograms.filter(entry => entry && typeof entry.id === 'string'
+      && /^[a-z0-9-]{1,40}$/.test(entry.id)
+      && typeof entry.name === 'string' && entry.name.length <= 70
+      && ['points', 'miles'].includes(entry.kind)
+      && (entry.balance === null || (Number.isSafeInteger(entry.balance) && entry.balance >= 0)))
+      .map(entry => ({
+        id: entry.id, name: entry.name, kind: entry.kind, balance: entry.balance,
+        ...(typeof entry.club === 'string' ? { club: entry.club } : {}),
+        ...(Number.isSafeInteger(entry.monthlyBonus) ? { monthlyBonus: entry.monthlyBonus } : {}),
+        ...(typeof entry.status === 'string' ? { status: entry.status } : {}),
+        ...(typeof entry.card === 'string' ? { card: entry.card } : {}),
+        ...(typeof entry.tier === 'string' ? { tier: entry.tier } : {}),
+        ...(typeof entry.updatedAt === 'string' ? { updatedAt: entry.updatedAt } : {}),
+      })) : [];
   return { date, balance, invested, balanceEstimated, paymentMonth,
     receivables: walletItems(receivables, ['pending', 'received']),
     payments: walletItems(payments, ['pending', 'paid'], paymentMonth),
     subscriptions: normalizeSubscriptions(subscriptions),
     investmentAccounts,
     cashAccounts,
+    loyaltyPrograms,
     transfers: walletTransfers(data.transfers, investmentAccounts),
     spendingSummary: data.spendingSummary && /^\d{4}-\d{2}$/.test(data.spendingSummary.month || '')
       && Array.isArray(data.spendingSummary.categories)
