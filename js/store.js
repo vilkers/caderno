@@ -880,6 +880,10 @@ export function centralWalletPlan(data) {
         ...(typeof entry.status === 'string' ? { status: entry.status } : {}),
         ...(typeof entry.card === 'string' ? { card: entry.card } : {}),
         ...(typeof entry.tier === 'string' ? { tier: entry.tier } : {}),
+        ...(Number.isSafeInteger(entry.qualifyingPoints) && entry.qualifyingPoints >= 0 ? { qualifyingPoints: entry.qualifyingPoints } : {}),
+        ...(Number.isSafeInteger(entry.pointsToNextTier) && entry.pointsToNextTier >= 0 ? { pointsToNextTier: entry.pointsToNextTier } : {}),
+        ...(typeof entry.nextTier === 'string' ? { nextTier: entry.nextTier } : {}),
+        ...(typeof entry.milesExpiration === 'string' ? { milesExpiration: entry.milesExpiration } : {}),
         ...(typeof entry.updatedAt === 'string' ? { updatedAt: entry.updatedAt } : {}),
       })) : [];
   return { date, balance, invested, balanceEstimated, paymentMonth,
