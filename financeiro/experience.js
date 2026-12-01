@@ -291,17 +291,17 @@ function subscriptionIcon(item) {
 
 const subsViewState = { category: 'Todas', sort: 'categoria', query: '' };
 export function subscriptions(records, open) {
-  const { incomplete } = subscriptionGroups(records, todayKey());
-  const countActive = records.filter(item => item.active).length;
-  const known = records.filter(item => item.active && item.amountCents !== null);
-  const totals = known.reduce((sum, item) => sum + (item.currency === 'BRL' ? item.amountCents : 0), 0);
+  const { incomplete, totals, fixed } = subscriptionGroups(records, todayKey());
+  const entries = records.filter(item => item.type !== 'fixed-card');
+  const countActive = entries.filter(item => item.active).length;
+  const monthly = Number(totals.get('BRL') || 0n);
   let category = subsViewState.category;
   let sort = subsViewState.sort;
   let query = subsViewState.query;
   const add = el('button.subs-new', { type: 'button', text: '+ Nova', onclick: () => open(null, add) });
   const list = el('div.subs-results', {});
   const resultCount = el('p.subs-result-count', { role: 'status' });
-  const categoryNames = CATEGORY_ORDER.filter(name => records.some(item => subCategory(item) === name));
+  const categoryNames = CATEGORY_ORDER.filter(name => entries.some(item => subCategory(item) === name));
   const categories = ['Todas', ...categoryNames];
   const pills = el('div.subs-category-scroll', { role: 'group', 'aria-label': 'Filtrar assinaturas por categoria' });
   const search = el('input.subscription-search', {
@@ -318,20 +318,20 @@ export function subscriptions(records, open) {
   sorter.value = sort;
   if (!categories.includes(category)) category = subsViewState.category = 'Todas';
   const categoryTotals = CATEGORY_ORDER.map(name => {
-    const members = records.filter(item => item.active && subCategory(item) === name);
+    const members = entries.filter(item => item.active && subCategory(item) === name);
     return { name, count: members.length, amount: members.reduce((sum, item) => sum + (item.currency === 'BRL' ? item.amountCents || 0 : 0), 0) };
   }).filter(item => item.count);
   const top = Math.max(1, ...categoryTotals.map(entry => entry.amount));
   const summary = el('section.subs-overview', { 'aria-label': 'Resumo das assinaturas' }, [
     el('div.subs-overview-top', {}, [
       el('div', {}, [el('span.subs-eyebrow', { text: 'ASSINATURAS / MÊS' }),
-        el('strong.subs-amount', { text: formatSubAmount(totals, 'BRL') }),
+        el('strong.subs-amount', { text: formatSubAmount(monthly, 'BRL') }),
         el('p.subs-hero-hint', { text: 'Total conhecido · ' + countActive + ' ativas' + (incomplete ? ' · ' + incomplete + ' sem valor' : '') })]),
       el('span.subs-hero-mark', { text: '↗', 'aria-hidden': 'true' }),
     ]),
     el('div.subs-year-strip', {}, [
       el('span', { text: 'Equivalente em 12 meses' }),
-      el('strong', { text: formatSubAmount(totals * 12, 'BRL') }),
+      el('strong', { text: formatSubAmount(monthly * 12, 'BRL') }),
     ]),
     el('p.subs-small-note', { text: 'Estimativa, sem valores pendentes. Não descontada do saldo nem somada às faturas.' }),
   ]);
@@ -354,7 +354,7 @@ export function subscriptions(records, open) {
         el('strong.subs-service-name', { text: item.title }),
         el('span.subs-service-meta', { text: [
           item.active ? (item.day ? 'Dia ' + item.day : 'Dia a definir') : 'Pausada',
-          item.card || null,
+          item.card || (item.type === 'fixed-card' ? 'Cartão a definir' : null),
         ].filter(Boolean).join(' · ') }),
       ]),
       el('span.subs-service-end', {}, [
@@ -367,13 +367,13 @@ export function subscriptions(records, open) {
   };
   function redraw() {
     pills.replaceChildren(...categories.map(name => {
-      const count = name === 'Todas' ? records.length : records.filter(item => subCategory(item) === name).length;
+      const count = name === 'Todas' ? entries.length : entries.filter(item => subCategory(item) === name).length;
       return el('button.subs-category-pill', {
         type: 'button', text: name + ' ' + count, 'aria-pressed': String(category === name),
         onclick: () => { category = name; subsViewState.category = name; redraw(); },
       });
     }));
-    let rows = records.filter(item => (category === 'Todas' || subCategory(item) === category)
+    let rows = entries.filter(item => (category === 'Todas' || subCategory(item) === category)
       && (!query || [item.title, subCategory(item), item.card].join(' ').toLocaleLowerCase('pt-BR').includes(query)));
     const byValue = (a, b, sign) => ((a.amountCents === null) - (b.amountCents === null)) || sign * ((a.amountCents ?? 0) - (b.amountCents ?? 0));
     const alphabetical = (a, b) => a.title.localeCompare(b.title, 'pt-BR');
@@ -400,6 +400,13 @@ export function subscriptions(records, open) {
   const root = el('section.subs-page', { 'aria-label': 'Assinaturas' }, [
     summary,
     categoryChart,
+    fixed.length ? el('section.subs-list-group.subs-fixed', { 'aria-label': 'Gastos fixos no cartão' }, [
+      el('div.subs-group-heading', {}, [
+        el('h3', { text: 'Gastos fixos no cartão' }),
+        el('span', { text: 'Fora do total' }),
+      ]),
+      el('div.subs-service-list', {}, fixed.map(makeItem)),
+    ]) : null,
     el('div.subs-list-heading', {}, [
       el('div', {}, [el('h2', { text: 'Seus serviços' }), resultCount]),
       add,

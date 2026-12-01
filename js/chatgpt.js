@@ -1,5 +1,6 @@
 import * as store from './store.js';
 import { debounce, todayKey } from './utils.js';
+import { sameSubscription } from '../financeiro/subscriptions.js';
 
 export const PATH = 'caderno-automacao/check-in.json';
 const WALLET_PATH = 'caderno-automacao/carteira.json';
@@ -174,14 +175,10 @@ async function saveWalletItem(c, list, item, previous, active = () => true) {
     const found = entries.find(existing => existing.id === item.id);
     // Compare apenas campos persistidos. A UI acrescenta metadados de apresentação
     // (ex.: "kind": "Rendas"), que não existem no JSON e não são conflito.
-    const fields = list === 'subscriptions'
-      ? ['id', 'title', 'amountCents', 'currency', 'day', 'card', 'active']
-      : ['id', 'title', 'amountCents', 'date', 'status', 'month', 'note', 'assured', 'funding'];
-    const matches = (recorded, expected) => Boolean(recorded && expected) &&
-      fields.every(key => {
-        const fallback = key === 'active' ? true : null;
-        return (recorded[key] ?? fallback) === (expected[key] ?? fallback);
-      });
+    const fields = ['id', 'title', 'amountCents', 'date', 'status', 'month', 'note', 'assured', 'funding'];
+    const matches = list === 'subscriptions' ? sameSubscription
+      : (recorded, expected) => Boolean(recorded && expected) &&
+        fields.every(key => (recorded[key] ?? null) === (expected[key] ?? null));
     if (matches(found, item)) return record;
     if ((found || previous) && !matches(found, previous)) {
       throw new Error('O registro mudou na Carteira. Atualize o Grana antes de tentar novamente.');

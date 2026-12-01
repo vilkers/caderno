@@ -178,6 +178,7 @@ body.financeiro:not(.entry) {
 .subs-group-heading { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 0 2px; }
 .subs-group-heading h3 { font-size: .85rem; letter-spacing: -.015em; font-weight: 770; }
 .subs-group-heading > span { color: #7b897d; font-size: .72rem; }
+.subs-fixed .subs-group-heading h3 { font-size: 1rem; }
 .subs-service-list { background: #fffefa; border: 1px solid #d9e0d7; border-radius: 16px; overflow: hidden; }
 .subs-service-wrap + .subs-service-wrap { border-top: 1px solid #e9ede7; }
 .subs-service { display: grid; grid-template-columns: 43px minmax(0, 1fr) auto 10px; align-items: center; gap: 10px; width: 100%; min-height: 73px; border: 0; background: transparent; color: #26332b; text-align: left; padding: 11px 12px; }
