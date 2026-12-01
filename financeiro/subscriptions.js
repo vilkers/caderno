@@ -6,21 +6,23 @@ export function normalizeSubscriptions(records = []) {
   if (!Array.isArray(records) || records.length > 150) throw invalid();
   const ids = new Set();
   return records.map(record => {
-    const { id, title, amountCents = null, currency = 'BRL', day = null, card = '', active = true, type = 'subscription' } = record || {};
+    const { id, title, amountCents = null, currency = 'BRL', day = null, card = '', active = true,
+      type = 'subscription', nextChargeMonth = null } = record || {};
     if (typeof id !== 'string' || !/^[a-z0-9_-]{1,80}$/.test(id) || ids.has(id) ||
         typeof title !== 'string' || !title.trim() || title.length > 100 ||
         !(amountCents === null || (Number.isSafeInteger(amountCents) && amountCents > 0)) ||
         !currencies.has(currency) || !(day === null || (Number.isInteger(day) && day >= 1 && day <= 31)) ||
         typeof card !== 'string' || card.length > 70 || typeof active !== 'boolean' ||
-        typeof type !== 'string' || !Object.hasOwn(subscriptionTypes, type)) throw invalid();
+        typeof type !== 'string' || !Object.hasOwn(subscriptionTypes, type) ||
+        !(nextChargeMonth === null || (typeof nextChargeMonth === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(nextChargeMonth)))) throw invalid();
     if (/\d(?:[\s.-]*\d){11,}/.test(card)) throw new Error('Use só o apelido do cartão, sem seu número.');
     ids.add(id);
-    return { id, title: title.trim(), amountCents, currency, day, card: card.trim(), active, type };
+    return { id, title: title.trim(), amountCents, currency, day, card: card.trim(), active, type, nextChargeMonth };
   });
 }
 
 export function sameSubscription(recorded, expected) {
-  const defaults = { amountCents: null, currency: 'BRL', day: null, active: true, type: 'subscription' };
+  const defaults = { amountCents: null, currency: 'BRL', day: null, active: true, type: 'subscription', nextChargeMonth: null };
   return Boolean(recorded && expected) && recorded.id === expected.id
     && recorded.title.trim() === expected.title.trim()
     && (recorded.card || '').trim() === (expected.card || '').trim()
@@ -32,6 +34,13 @@ export function dueInMonth(month, day) {
   const last = new Date(Date.UTC(year, number, 0)).getUTCDate();
   return month + '-' + String(Math.min(day, last)).padStart(2, '0');
 }
+
+export function scheduledChargeMonth(record, today) {
+  const month = record.nextChargeMonth;
+  if (!month || month < today.slice(0, 7) || (record.day && dueInMonth(month, record.day) < today)) return null;
+  return month;
+}
+
 export function nextCharge(today, day) {
   if (!day) return null;
   const month = today.slice(0, 7);
@@ -47,7 +56,8 @@ export function subscriptionGroups(records, today) {
   const fixed = [];
   let incomplete = 0;
   for (const record of records) {
-    const row = { ...record, next: nextCharge(today, record.day) };
+    const scheduledMonth = scheduledChargeMonth(record, today);
+    const row = { ...record, scheduledMonth, next: nextCharge(scheduledMonth ? scheduledMonth + '-01' : today, record.day) };
     if (record.type === 'fixed-card') {
       fixed.push(row);
       continue;

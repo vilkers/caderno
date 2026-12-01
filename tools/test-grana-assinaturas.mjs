@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { normalizeSubscriptions, sameSubscription, subscriptionGroups } from '../financeiro/subscriptions.js';
+import { normalizeSubscriptions, sameSubscription, scheduledChargeMonth, subscriptionGroups } from '../financeiro/subscriptions.js';
 
 const legacy = { id: 'sub-musica', title: 'Música', amountCents: 1200, day: 5, card: 'Cartão' };
 const mobile = { id: 'sub-celular', title: 'Celular', type: 'fixed-card', amountCents: 5500 };
@@ -20,4 +20,14 @@ assert(sameSubscription(mobile, records[1]));
 assert(!sameSubscription(legacy, { ...records[0], type: 'fixed-card' }));
 assert(!sameSubscription(mobile, { ...records[1], type: 'subscription' }));
 assert.throws(() => normalizeSubscriptions([{ ...legacy, type: 'unknown' }]));
+const [scheduled] = normalizeSubscriptions([{ ...legacy, day: null, nextChargeMonth: '2026-12' }]);
+assert.equal(scheduled.nextChargeMonth, '2026-12');
+assert.equal(scheduledChargeMonth(scheduled, '2026-12-20'), '2026-12');
+assert.equal(scheduledChargeMonth(scheduled, '2027-01-01'), null);
+assert.equal(subscriptionGroups([scheduled], '2026-11-30').groups[0].rows[0].next, null);
+const scheduledWithDay = { ...scheduled, day: 5 };
+assert.equal(subscriptionGroups([scheduledWithDay], '2026-11-30').groups[0].rows[0].next, '2026-12-05');
+assert.equal(subscriptionGroups([scheduledWithDay], '2026-12-06').groups[0].rows[0].next, '2027-01-05');
+assert(!sameSubscription(scheduled, { ...scheduled, nextChargeMonth: null }));
+assert.throws(() => normalizeSubscriptions([{ ...scheduled, nextChargeMonth: '2026-13' }]));
 console.log('Assinaturas do Grana passaram: tipos, totais e compatibilidade com a Carteira.');

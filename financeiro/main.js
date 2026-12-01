@@ -243,6 +243,7 @@ function editSubscription(wallet, selected, from) {
   const title = el('input', { value: previous?.title || '', required: true, maxlength: 100, autofocus: true });
   const amount = el('input', { value: previous?.amountCents != null ? (previous.amountCents / 100).toFixed(2).replace('.', ',') : '', inputmode: 'decimal', placeholder: 'A definir', maxlength: 24 });
   const day = el('input', { type: 'number', min: 1, max: 31, step: 1, value: previous?.day || '', placeholder: 'A definir', inputmode: 'numeric' });
+  const nextChargeMonth = el('input', { type: 'month', value: previous?.nextChargeMonth || '' });
   const dataList = el('datalist', { id: 'grana-cards' }, [...new Set(wallet.subscriptions.map(item => item.card))].map(card => el('option', { value: card })));
   const card = el('input', { value: previous?.card || '', maxlength: 70, list: 'grana-cards', placeholder: 'A definir' });
   const state = el('select', {}, [
@@ -254,7 +255,7 @@ function editSubscription(wallet, selected, from) {
   const cancel = el('button', { type: 'button', text: 'Cancelar', onclick: () => dialog.close() });
   const id = previous?.id || 'sub-' + crypto.randomUUID();
   const connection = access;
-  const fields = [title, type, amount, currency, day, card, state, submit, cancel];
+  const fields = [title, type, amount, currency, day, nextChargeMonth, card, state, submit, cancel];
   let saving = false;
   const active = () => access === connection && dialog.isConnected;
   const dialog = el('dialog.wallet-entry', { 'aria-labelledby': 'subscription-title',
@@ -269,7 +270,7 @@ function editSubscription(wallet, selected, from) {
         id, title: title.value, type: type.value,
         amountCents: amount.value.trim() ? parseCents(amount.value) : null,
         currency: currency.value, day: day.value ? Number(day.value) : null,
-        card: card.value, active: state.value === 'active',
+        card: card.value, active: state.value === 'active', nextChargeMonth: nextChargeMonth.value || null,
       }]);
       saving = true;
       fields.forEach(field => { field.disabled = true; });
@@ -292,7 +293,8 @@ function editSubscription(wallet, selected, from) {
     el('label', {}, ['Tipo', type]),
     el('div.subscription-columns', {}, [el('label', {}, ['Valor mensal', amount]), el('label', {}, ['Moeda', currency])]),
     el('div.subscription-columns', {}, [el('label', {}, ['Dia da cobrança', day]), el('label', {}, ['Situação', state])]),
-    el('label', {}, ['Apelido do cartão (opcional)', card, dataList]),
+    el('label', {}, ['Mês da próxima cobrança (opcional)', nextChargeMonth]),
+    el('label', {}, ['Cartão ou forma de cobrança (opcional)', card, dataList]),
     el('p.meta.muted', { text: 'Sem valor, dia ou cartão? Deixe em branco para completar depois.' }),
     el('div.actions', {}, [submit, cancel]), status,
   ])]);

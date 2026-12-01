@@ -139,7 +139,12 @@ export function subscriptions(records, open) {
   const { groups, totals, fixed } = subscriptionGroups(records, todayKey());
   const add = el('button.primary', { type: 'button', text: '+ Nova assinatura', onclick: () => open(null, add) });
   const row = item => {
-    const detail = item.active ? (item.next ? 'Próxima: ' + humanDay(item.next) : 'Dia a definir') : 'Pausada';
+    let detail = 'Pausada';
+    if (item.active) {
+      if (item.next) detail = 'Próxima: ' + humanDay(item.next);
+      else if (item.scheduledMonth) detail = 'Próxima em ' + monthLabel(item.scheduledMonth);
+      else detail = 'Dia a definir';
+    }
     const meta = item.type === 'fixed-card' ? detail + ' · ' + (item.card || 'Cartão a definir') : detail;
     const edit = el('button.subscription-row', { type: 'button', 'aria-label': 'Editar ' + item.title, onclick: () => open(item, edit) }, [
       el('span.record-symbol.expense', { 'aria-hidden': 'true', text: '↻' }),
