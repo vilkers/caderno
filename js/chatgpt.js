@@ -1,5 +1,6 @@
 import * as store from './store.js';
 import { debounce, todayKey } from './utils.js';
+import { sameSubscription } from '../financeiro/subscriptions.js';
 
 export const PATH = 'caderno-automacao/check-in.json';
 const WALLET_PATH = 'caderno-automacao/carteira.json';
@@ -115,7 +116,7 @@ async function saveWalletItem(c, list, item, previous, active = () => true) {
     const record = await readWalletFile(c, branch);
     const entries = record.data[list] || [];
     const found = entries.find(existing => existing.id === item.id);
-    const matches = (recorded, expected) => recorded && expected &&
+    const matches = list === 'subscriptions' ? sameSubscription : (recorded, expected) => recorded && expected &&
       Object.keys(expected).every(key => (recorded[key] ?? (key === 'active' ? true : null)) === (expected[key] ?? null));
     if (matches(found, item)) return record;
     if ((found || previous) && !matches(found, previous)) {

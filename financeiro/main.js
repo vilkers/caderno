@@ -3,7 +3,7 @@ import { centralWalletPlan } from '../js/store.js';
 import { addWalletItemForConnection, readWalletForConnection, saveWalletSubscription } from '../js/chatgpt.js';
 import { monthOverview, parseCents } from './overview.js';
 import { bindQuickAdd, currencies, money as brl, movements, river, spendingCalendar, subscriptions } from './experience.js';
-import { normalizeSubscriptions } from './subscriptions.js';
+import { normalizeSubscriptions, subscriptionTypes } from './subscriptions.js';
 import { FINANCE_ACCESS, openTransfer } from '../js/companion-transfer.js';
 
 import * as biometria from '../js/biometria.js';
@@ -236,23 +236,25 @@ function openWalletEntry(wallet, type, button) {
 function editSubscription(wallet, selected, from) {
   if (!access || activeEntry) return;
   const previous = selected ? normalizeSubscriptions([selected])[0] : null;
+  const type = el('select', {}, Object.entries(subscriptionTypes).map(([value, text]) =>
+    el('option', { value, text, selected: value === (previous?.type || 'subscription') })));
   const currency = el('select', {}, Object.entries(currencies).map(([key, text]) =>
     el('option', { value: key, text, selected: key === (previous?.currency || 'BRL') })));
   const title = el('input', { value: previous?.title || '', required: true, maxlength: 100, autofocus: true });
-  const amount = el('input', { value: previous ? (previous.amountCents / 100).toFixed(2).replace('.', ',') : '', inputmode: 'decimal', required: true, maxlength: 24 });
-  const day = el('input', { type: 'number', min: 1, max: 31, step: 1, value: previous?.day || '', required: true, inputmode: 'numeric' });
+  const amount = el('input', { value: previous?.amountCents != null ? (previous.amountCents / 100).toFixed(2).replace('.', ',') : '', inputmode: 'decimal', placeholder: 'A definir', maxlength: 24 });
+  const day = el('input', { type: 'number', min: 1, max: 31, step: 1, value: previous?.day || '', placeholder: 'A definir', inputmode: 'numeric' });
   const dataList = el('datalist', { id: 'grana-cards' }, [...new Set(wallet.subscriptions.map(item => item.card))].map(card => el('option', { value: card })));
-  const card = el('input', { value: previous?.card || '', required: true, maxlength: 70, list: 'grana-cards', placeholder: 'Ex. Itaú pessoal' });
+  const card = el('input', { value: previous?.card || '', maxlength: 70, list: 'grana-cards', placeholder: 'A definir' });
   const state = el('select', {}, [
     el('option', { text: 'Ativa', value: 'active', selected: previous?.active !== false }),
     el('option', { text: 'Pausada', value: 'paused', selected: previous?.active === false }),
   ]);
   const status = el('p.status', { role: 'status' });
-  const submit = el('button.primary', { type: 'submit', text: 'Salvar assinatura' });
+  const submit = el('button.primary', { type: 'submit', text: 'Salvar' });
   const cancel = el('button', { type: 'button', text: 'Cancelar', onclick: () => dialog.close() });
   const id = previous?.id || 'sub-' + crypto.randomUUID();
   const connection = access;
-  const fields = [title, amount, currency, day, card, state, submit, cancel];
+  const fields = [title, type, amount, currency, day, card, state, submit, cancel];
   let saving = false;
   const active = () => access === connection && dialog.isConnected;
   const dialog = el('dialog.wallet-entry', { 'aria-labelledby': 'subscription-title',
@@ -263,7 +265,12 @@ function editSubscription(wallet, selected, from) {
     if (saving || !active()) return;
     status.classList.remove('error');
     try {
-      const [item] = normalizeSubscriptions([{ id, title: title.value, amountCents: parseCents(amount.value), currency: currency.value, day: Number(day.value), card: card.value, active: state.value === 'active' }]);
+      const [item] = normalizeSubscriptions([{
+        id, title: title.value, type: type.value,
+        amountCents: amount.value.trim() ? parseCents(amount.value) : null,
+        currency: currency.value, day: day.value ? Number(day.value) : null,
+        card: card.value, active: state.value === 'active',
+      }]);
       saving = true;
       fields.forEach(field => { field.disabled = true; });
       status.textContent = 'Salvando na Carteira…';
@@ -271,7 +278,7 @@ function editSubscription(wallet, selected, from) {
       if (!active()) return;
       revision = record.sha;
       dialog.close();
-      showWallet(centralWalletPlan(record.data), 'Assinatura salva.');
+      showWallet(centralWalletPlan(record.data), item.type === 'fixed-card' ? 'Gasto fixo salvo.' : 'Assinatura salva.');
     } catch (error) {
       status.classList.add('error');
       status.textContent = error.message;
@@ -280,11 +287,13 @@ function editSubscription(wallet, selected, from) {
       fields.forEach(field => { field.disabled = false; });
     }
   } }, [
-    el('h2', { id: 'subscription-title', text: previous ? 'Editar assinatura' : 'Nova assinatura' }),
+    el('h2', { id: 'subscription-title', text: previous?.type === 'fixed-card' ? 'Editar gasto fixo' : previous ? 'Editar assinatura' : 'Nova assinatura' }),
     el('label', {}, ['Serviço', title]),
+    el('label', {}, ['Tipo', type]),
     el('div.subscription-columns', {}, [el('label', {}, ['Valor mensal', amount]), el('label', {}, ['Moeda', currency])]),
     el('div.subscription-columns', {}, [el('label', {}, ['Dia da cobrança', day]), el('label', {}, ['Situação', state])]),
-    el('label', {}, ['Apelido do cartão', card, dataList]),
+    el('label', {}, ['Apelido do cartão (opcional)', card, dataList]),
+    el('p.meta.muted', { text: 'Sem valor, dia ou cartão? Deixe em branco para completar depois.' }),
     el('div.actions', {}, [submit, cancel]), status,
   ])]);
   app.append(dialog);

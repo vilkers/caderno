@@ -136,8 +136,18 @@ export function movements(wallet, filter, change, add) {
 }
 
 export function subscriptions(records, open) {
-  const { groups, totals } = subscriptionGroups(records, todayKey());
+  const { groups, totals, fixed } = subscriptionGroups(records, todayKey());
   const add = el('button.primary', { type: 'button', text: '+ Nova assinatura', onclick: () => open(null, add) });
+  const row = item => {
+    const detail = item.active ? (item.next ? 'Próxima: ' + humanDay(item.next) : 'Dia a definir') : 'Pausada';
+    const meta = item.type === 'fixed-card' ? detail + ' · ' + (item.card || 'Cartão a definir') : detail;
+    const edit = el('button.subscription-row', { type: 'button', 'aria-label': 'Editar ' + item.title, onclick: () => open(item, edit) }, [
+      el('span.record-symbol.expense', { 'aria-hidden': 'true', text: '↻' }),
+      el('span', {}, [el('strong', { text: item.title }), el('span.subscription-date', { text: meta })]),
+      el('strong.record-money', { text: item.amountCents === null ? 'A definir' : money(item.amountCents, item.currency) }),
+    ]);
+    return el('li', {}, [edit]);
+  };
   return el('section.stack', { 'aria-label': 'Assinaturas' }, [
     el('section.finance-hero', {}, [
       el('div.finance-title', {}, [el('h2', { text: 'Assinaturas' }), el('span.finance-period', { text: 'Mensais' })]),
@@ -145,16 +155,14 @@ export function subscriptions(records, open) {
       el('p.finance-hint', { text: totals.size ? 'Total mensal previsto por moeda.' : 'Veja a próxima cobrança e em qual cartão ela cai.' }),
       add,
     ]),
+    fixed.length ? el('section.panel.finance-records', { 'aria-label': 'Gastos fixos no cartão' }, [
+      el('h3', { text: 'Gastos fixos no cartão' }),
+      el('p.meta.muted', { text: 'Fora do total' }),
+      el('ul', {}, fixed.map(row)),
+    ]) : null,
     ...groups.map(group => el('section.panel.finance-records', {}, [
       el('h3', { text: group.card }),
-      el('ul', {}, group.rows.map(item => {
-        const edit = el('button.subscription-row', { type: 'button', 'aria-label': 'Editar assinatura: ' + item.title, onclick: () => open(item, edit) }, [
-          el('span.record-symbol.expense', { 'aria-hidden': 'true', text: '↻' }),
-          el('span', {}, [el('strong', { text: item.title }), el('span.subscription-date', { text: item.active ? 'Próxima: ' + humanDay(item.next) : 'Pausada' })]),
-          el('strong.record-money', { text: money(item.amountCents, item.currency) }),
-        ]);
-        return el('li', {}, [edit]);
-      })),
+      el('ul', {}, group.rows.map(row)),
     ])),
     !groups.length ? el('p.panel.muted', { text: 'Nenhuma assinatura cadastrada.' }) : null,
   ]);
