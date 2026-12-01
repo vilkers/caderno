@@ -1,5 +1,5 @@
 import { el, humanDay, monthLabel, todayKey } from '../js/utils.js';
-import { subscriptionGroups } from './subscriptions.js';
+import { scheduledChargeMonth, subscriptionGroups } from './subscriptions.js';
 import { pendingReceivablesThrough, sumCents } from './overview.js';
 
 export const currencies = { BRL: 'Real · BRL', USD: 'Dólar · USD', EUR: 'Euro · EUR' };
@@ -291,7 +291,8 @@ function subscriptionIcon(item) {
 
 const subsViewState = { category: 'Todas', sort: 'categoria', query: '' };
 export function subscriptions(records, open) {
-  const { incomplete, totals, fixed } = subscriptionGroups(records, todayKey());
+  const today = todayKey();
+  const { incomplete, totals, fixed } = subscriptionGroups(records, today);
   const entries = records.filter(item => item.type !== 'fixed-card');
   const countActive = entries.filter(item => item.active).length;
   const monthly = Number(totals.get('BRL') || 0n);
@@ -348,12 +349,14 @@ export function subscriptions(records, open) {
       ])),
   ]);
   const makeItem = item => {
+    const scheduledMonth = item.active ? scheduledChargeMonth(item, today) : null;
     const edit = el('button.subs-service', { type: 'button', 'aria-label': 'Editar ' + item.title, onclick: () => open(item, edit) }, [
       subscriptionIcon(item),
       el('span.subs-service-copy', {}, [
         el('strong.subs-service-name', { text: item.title }),
         el('span.subs-service-meta', { text: [
-          item.active ? (item.day ? 'Dia ' + item.day : 'Dia a definir') : 'Pausada',
+          item.active ? (item.day ? 'Dia ' + item.day : (scheduledMonth ? null : 'Dia a definir')) : 'Pausada',
+          scheduledMonth ? 'Próxima em ' + monthLabel(scheduledMonth) : null,
           item.card || (item.type === 'fixed-card' ? 'Cartão a definir' : null),
         ].filter(Boolean).join(' · ') }),
       ]),
