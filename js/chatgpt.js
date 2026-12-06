@@ -166,6 +166,35 @@ export function saveWalletSubscription(c, item, previous, active) {
   return saveWalletItem(c, 'subscriptions', item, previous, active);
 }
 
+function applyWalletCashMovement(data, list, item, previous, accounts) {
+  const changes = new Map();
+  const direction = list === 'payments' ? -1n : 1n;
+  if (previous?.cashAccount) changes.set(previous.cashAccount, -direction * BigInt(previous.amountCents));
+  if (item.cashAccount) {
+    if (item.cashAccount !== store.UNASSIGNED_CASH_ACCOUNT && item.cashAccount !== previous?.cashAccount
+      && !accounts.some(account => account.id === item.cashAccount)) {
+      throw new Error('A conta selecionada mudou. Atualize a Carteira e escolha novamente.');
+    }
+    changes.set(item.cashAccount, (changes.get(item.cashAccount) ?? 0n) + direction * BigInt(item.amountCents));
+  }
+  if (!changes.size) return data;
+
+  const delta = [...changes.values()].reduce((sum, amount) => sum + amount, 0n);
+  const updated = { ...data, balance: Number(BigInt(data.balance) + delta) };
+  if (!accounts.length) return updated;
+
+  let unassigned = BigInt(data.cashUnassigned ?? 0) + delta;
+  updated.cashAccounts = data.cashAccounts.map(account => {
+    const amount = changes.get(account.id) ?? 0n;
+    unassigned -= amount;
+    const amountCents = Number(BigInt(account.amountCents) + amount);
+    if (!Number.isSafeInteger(amountCents)) throw new Error('Saldo da conta fora do intervalo.');
+    return amount ? { ...account, amountCents } : account;
+  });
+  updated.cashUnassigned = Number(unassigned);
+  return updated;
+}
+
 async function saveWalletItem(c, list, item, previous, active = () => true) {
   const branch = await privateRepo(c);
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -175,7 +204,7 @@ async function saveWalletItem(c, list, item, previous, active = () => true) {
     const found = entries.find(existing => existing.id === item.id);
     // Compare apenas campos persistidos. A UI acrescenta metadados de apresentação
     // (ex.: "kind": "Rendas"), que não existem no JSON e não são conflito.
-    const fields = ['id', 'title', 'amountCents', 'date', 'status', 'month', 'note', 'assured', 'funding'];
+    const fields = ['id', 'title', 'amountCents', 'date', 'status', 'month', 'note', 'assured', 'funding', 'cashAccount'];
     const matches = list === 'subscriptions' ? sameSubscription
       : (recorded, expected) => Boolean(recorded && expected) &&
         fields.every(key => (recorded[key] ?? null) === (expected[key] ?? null));
@@ -187,8 +216,12 @@ async function saveWalletItem(c, list, item, previous, active = () => true) {
       throw new Error('A data da despesa precisa estar no mês vigente da Carteira.');
     }
     const updated = found ? entries.map(existing => existing.id === item.id ? { ...existing, ...item } : existing) : [...entries, item];
-    const data = { ...record.data, [list]: updated };
-    store.centralWalletPlan(data);
+    let data = { ...record.data, [list]: updated };
+    const plan = store.centralWalletPlan(data);
+    if (list !== 'subscriptions') {
+      data = applyWalletCashMovement(data, list, item, found, plan.cashAccounts);
+      store.centralWalletPlan(data);
+    }
     if (!active()) throw new Error('Destranque o Grana para voltar à Carteira.');
     let res;
     try {

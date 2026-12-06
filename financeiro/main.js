@@ -1,5 +1,5 @@
 import { addDays, el, humanDay, monthLabel, todayKey } from '../js/utils.js';
-import { centralWalletPlan } from '../js/store.js';
+import { centralWalletPlan, UNASSIGNED_CASH_ACCOUNT } from '../js/store.js';
 import { addWalletItemForConnection, readWalletForConnection, saveWalletSubscription, updateWalletPaymentForConnection, updateWalletIncomeForConnection, saveInvestmentTransfer } from '../js/chatgpt.js';
 import { monthOverview, parseCents } from './overview.js';
 import { bindQuickAdd, currencies, money as brl, movements, river, spendingCalendar, spendingBreakdown, reserveForecast, projectedBalances, subscriptions } from './experience.js';
@@ -170,8 +170,28 @@ function openWalletEntry(wallet, type, button, selected = null) {
   ]);
   funding.value = selected?.funding || '';
   const fundingField = el('label', {}, ['Origem do pagamento', funding]);
-  fundingField.hidden = status.value !== 'paid';
-  status.addEventListener('change', () => { fundingField.hidden = status.value !== 'paid'; });
+  const cashAccount = el('select', { name: 'cashAccount' }, [
+    el('option', { value: UNASSIGNED_CASH_ACCOUNT, text: 'Atualizar saldo total' }),
+    ...wallet.cashAccounts.map(account => el('option', { value: account.id, text: account.label })),
+    el('option', { value: '', text: 'Já incluído no saldo' }),
+  ]);
+  if (selected?.cashAccount && ![...cashAccount.options].some(option => option.value === selected.cashAccount)) {
+    cashAccount.add(el('option', { value: selected.cashAccount, text: 'Manter conta anterior' }));
+  }
+  const legacySettlement = selected && selected.status !== 'pending' && !selected.funding && !selected.cashAccount;
+  cashAccount.value = selected?.cashAccount ?? (legacySettlement ? '' : UNASSIGNED_CASH_ACCOUNT);
+  const cashField = el('label', {}, ['Atualizar saldo em conta', cashAccount]);
+  const cashHint = el('p.meta.muted', {});
+  function showSettlementFields() {
+    fundingField.hidden = status.value !== 'paid';
+    cashField.hidden = status.value === 'pending' || funding.value === 'investment';
+    cashHint.textContent = status.value === 'pending' ? 'Este valor entra na projeção do fluxo.'
+      : funding.value === 'investment' ? 'A despesa entra no fluxo com origem em resgate.'
+      : 'Se o movimento já faz parte do saldo informado no Grana, selecione “Já incluído no saldo”.';
+  }
+  status.addEventListener('change', showSettlementFields);
+  funding.addEventListener('change', showSettlementFields);
+  showSettlementFields();
   const receipt = el('p.status', { role: 'status' });
   const save = el('button.primary', { type: 'submit', text: `Salvar ${label}` });
   const cancel = el('button', { type: 'button', text: 'Cancelar', onclick: () => dialog.close() });
@@ -179,7 +199,7 @@ function openWalletEntry(wallet, type, button, selected = null) {
   const id = selected?.id || `grana-${crypto.randomUUID()}`;
   let saving = false;
   const active = () => access === connection && dialog.isConnected;
-  const controls = [title, amount, date, status, funding, save, cancel];
+  const controls = [title, amount, date, status, funding, cashAccount, save, cancel];
   const dialog = el('dialog.wallet-entry', { 'aria-labelledby': 'wallet-entry-title',
     oncancel: event => { if (saving) event.preventDefault(); },
     onclose: () => {
@@ -206,6 +226,7 @@ function openWalletEntry(wallet, type, button, selected = null) {
       } : {}),
       ...(selected?.note ? { note: selected.note } : {}),
       ...(isIncome && selected?.assured ? { assured: true } : {}),
+      cashAccount: cashField.hidden ? null : cashAccount.value || null,
     };
     saving = true;
     controls.forEach(control => { control.disabled = true; });
@@ -232,9 +253,9 @@ function openWalletEntry(wallet, type, button, selected = null) {
     el('label', {}, ['Valor em reais', amount]),
     el('div.wallet-entry-fields', {}, [el('label', {}, ['Data', date]), el('label', {}, ['Situação', status])]),
     isIncome ? null : fundingField,
+    cashField,
     selected?.note ? el('p.meta.muted', { text: selected.note }) : null,
-    el('p.meta.muted', { text: isIncome ? 'O lançamento entra nos recebimentos e o saldo segue a data de referência da Carteira.'
-      : `Contas de ${monthLabel(currentMonth)}. O lançamento entra nas despesas e o saldo segue a data de referência da Carteira.` }),
+    cashHint,
     el('div.actions', {}, [save, cancel]),
     receipt,
   ])]);
@@ -454,6 +475,7 @@ function showWallet(wallet, message = '') {
   const currentMonth = todayKey().slice(0, 7);
   const showForecast = month > currentMonth || (month === currentMonth && month === wallet.paymentMonth);
   const overview = monthOverview(wallet, month);
+  const hasSettlements = [...wallet.payments, ...wallet.receivables].some(item => item.cashAccount);
   const feedback = el('p.status.wallet-feedback', { id: 'wallet-feedback', role: 'status', tabindex: -1, text: message });
   const refresh = el('button', { type: 'button', text: 'Atualizar Carteira', onclick: async () => {
     refresh.disabled = true;
@@ -496,12 +518,17 @@ function showWallet(wallet, message = '') {
   } else {
     content = el('section.stack', { 'aria-label': 'Fluxo' }, [
       el('section.panel.stack.balance-priority', {}, [
-        el('p.eyebrow', { text: (wallet.balanceEstimated ? 'Posição informada · ' : 'Posição confirmada · ') + humanDay(wallet.date) }),
+        el('p.eyebrow', { text: (hasSettlements ? 'Base de ' : wallet.balanceEstimated ? 'Posição informada · ' : 'Posição confirmada · ')
+          + humanDay(wallet.date) + (hasSettlements ? ' + baixas registradas' : '') }),
         el('div.balance-primary', {}, [el('span', { text: 'Na conta' }), el('strong', { text: brl(wallet.balance) })]),
         ...(wallet.cashAccounts || []).map(bank => el('div.balance-secondary.cash-bank-row', {}, [
           el('span', { text: bank.label }),
           el('strong', { text: brl(bank.amountCents) }),
         ])),
+        wallet.cashAccounts.length && wallet.cashUnassigned ? el('div.balance-secondary.cash-bank-row', {}, [
+          el('span', { text: 'Movimentos sem banco informado' }),
+          el('strong', { text: brl(wallet.cashUnassigned) }),
+        ]) : null,
         el('div.balance-secondary', {}, [el('span', { text: 'Investimentos' }), el('strong', { text: brl(wallet.invested) })]),
         el('div.balance-secondary', {}, [el('span', { text: 'Patrimônio atual' }), el('strong', { text: brl(BigInt(wallet.balance) + BigInt(wallet.invested)) })]),
       ]),
