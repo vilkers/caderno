@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { monthOverview, pendingReceivablesThrough } from '../financeiro/overview.js';
-import { centralWalletPlan } from '../js/store.js';
+import { centralWalletPlan, UNASSIGNED_CASH_ACCOUNT } from '../js/store.js';
+import { addWalletItemForConnection, updateWalletPaymentForConnection } from '../js/chatgpt.js';
 
 const wallet = {
   version: 1,
@@ -50,3 +51,55 @@ assert.equal(monthOverview(delayed).income.pending, 40000n);
 assert.equal(monthOverview(delayed).net, 90000n);
 assert.equal(monthOverview(delayed, '2026-06').previousPendingIncome, 0n);
 console.log('Fluxo do Grana passou: despesas pagas com resgate, lançamentos antigos e previsão por mês.');
+
+let remote = { ...plan, version: 1, cashAccounts: [{ id: 'banco', label: 'Banco', amountCents: plan.balance }] };
+let revision = 1;
+let dropsResponse = true;
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  if (!url.includes('/contents/')) return Response.json({ private: true, visibility: 'private', default_branch: 'main' });
+  if (options.method === 'GET') return Response.json({
+    sha: String(revision), encoding: 'base64', content: Buffer.from(JSON.stringify(remote)).toString('base64'),
+  });
+  const body = JSON.parse(options.body);
+  assert.equal(body.sha, String(revision));
+  remote = JSON.parse(Buffer.from(body.content, 'base64').toString('utf8'));
+  revision++;
+  if (dropsResponse) { dropsResponse = false; throw new Error('A resposta se perdeu depois de salvar'); }
+  return Response.json({ content: { sha: String(revision) } });
+};
+
+try {
+  const connection = { owner: 'teste', repo: 'privado', token: 'teste', from: '2026-06-01' };
+  const pending = plan.payments[2];
+  const paid = { ...pending, status: 'paid', cashAccount: 'banco' };
+  await updateWalletPaymentForConnection(connection, paid, pending);
+  assert.equal(revision, 2);
+  assert.equal(remote.balance, plan.balance - pending.amountCents);
+  assert.equal(centralWalletPlan(remote).cashAccounts[0].amountCents, remote.balance);
+  assert.equal(monthOverview(remote).net, month.net);
+
+  const corrected = { ...paid, amountCents: paid.amountCents + 1000, cashAccount: UNASSIGNED_CASH_ACCOUNT };
+  await updateWalletPaymentForConnection(connection, corrected, paid);
+  assert.equal(remote.balance, plan.balance - corrected.amountCents);
+  assert.equal(centralWalletPlan(remote).cashAccounts[0].amountCents, plan.balance);
+  assert.equal(remote.cashUnassigned, -corrected.amountCents);
+
+  await updateWalletPaymentForConnection(connection, { ...pending, cashAccount: null }, corrected);
+  assert.equal(remote.balance, plan.balance);
+  assert.equal(remote.cashUnassigned, 0);
+
+  const oldPayment = plan.payments[1];
+  await updateWalletPaymentForConnection(connection, { ...oldPayment, title: 'Taxa corrigida' }, oldPayment);
+  assert.equal(remote.balance, plan.balance);
+
+  await addWalletItemForConnection(connection, 'receivables', {
+    id: 'renda-nova', title: 'Renda nova', amountCents: 4200, date: plan.date, status: 'received', cashAccount: UNASSIGNED_CASH_ACCOUNT,
+  });
+  assert.equal(remote.balance, plan.balance + 4200);
+  assert.equal(remote.cashUnassigned, 4200);
+  assert.equal(remote.invested, plan.invested);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+console.log('Baixas do Grana passaram: atualização por diferença, estorno e reenvio sem débito duplicado.');

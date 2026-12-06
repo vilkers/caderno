@@ -105,8 +105,94 @@ export async function addWalletItemForConnection(c, list, item, active = () => t
   return saveWalletItem(c, list, item, null, active);
 }
 
+export async function saveInvestmentTransfer(c, item, previous, active = () => true) {
+  const branch = await privateRepo(c);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!active()) throw new Error('Destranque o Grana para continuar.');
+    const record = await readWalletFile(c, branch);
+    const entries = record.data.transfers || [];
+    const found = entries.find(entry => entry.id === item.id);
+    const fields = ['id', 'title', 'amountCents', 'destination', 'date', 'month', 'status'];
+    const matches = (a, b) => !!(a && b) && fields.every(key => (a[key] ?? null) === (b[key] ?? null));
+    if (matches(found, item)) return record;
+    if ((found || previous) && !matches(found, previous))
+      throw new Error('Esta transferência mudou. Atualize a carteira antes de editar.');
+    if (found?.status === 'completed' || found?.status === 'cancelled')
+      throw new Error('Uma transferência concluída ou cancelada não pode ser alterada.');
+    if (!Number.isSafeInteger(item.amountCents) || item.amountCents <= 0
+      || !['planned', 'completed', 'cancelled'].includes(item.status))
+      throw new Error('Informe valor e situação válidos.');
+    const destination = record.data.investmentAccounts?.find(account => account.id === item.destination);
+    if (!destination) throw new Error('Escolha um investimento cadastrado.');
+    if (item.status === 'completed' && !item.date)
+      throw new Error('Informe a data de realização.');
+    let data = { ...record.data, transfers: found
+      ? entries.map(entry => entry.id === item.id ? { ...entry, ...item } : entry)
+      : [...entries, item] };
+    if (item.status === 'completed') {
+      // Aplicação já realizada = transferência interna, NÃO gasto nem renda.
+      if (item.amountCents > data.balance) throw new Error('O valor supera o saldo em conta. Atualize o saldo antes de confirmar.');
+      data = { ...data, balance: data.balance - item.amountCents,
+        invested: data.invested + item.amountCents,
+        investmentAccounts: data.investmentAccounts.map(account =>
+          account.id === item.destination ? { ...account, amountCents: account.amountCents + item.amountCents } : account),
+      };
+    }
+    store.centralWalletPlan(data);
+    if (!active()) throw new Error('Destranque o Grana para continuar.');
+    const response = await github(c, `/contents/${WALLET_PATH}`, {
+      method: 'PUT', body: { message: item.status === 'completed' ? 'Efetivar transferência para investimento' : 'Planejar transferência para investimento',
+        content: encode(JSON.stringify(data, null, 2)), branch, sha: record.sha },
+    });
+    if (response.ok) {
+      const body = await response.json();
+      if (body?.content?.sha) return { ...record, data, sha: body.content.sha };
+    } else if ([401,403,404].includes(response.status))
+      throw new Error('A conexão não possui autorização para gravar na Carteira.');
+    else if (![409,422].includes(response.status)) throw new Error('Não foi possível salvar a transferência.');
+  }
+  throw new Error('Houve atualização simultânea. Atualize a Carteira e tente de novo.');
+}
+
+export function updateWalletIncomeForConnection(c, item, previous, active) {
+  return saveWalletItem(c, 'receivables', item, previous, active);
+}
+
+export function updateWalletPaymentForConnection(c, item, previous, active) {
+  return saveWalletItem(c, 'payments', item, previous, active);
+}
+
 export function saveWalletSubscription(c, item, previous, active) {
   return saveWalletItem(c, 'subscriptions', item, previous, active);
+}
+
+function applyWalletCashMovement(data, list, item, previous, accounts) {
+  const changes = new Map();
+  const direction = list === 'payments' ? -1n : 1n;
+  if (previous?.cashAccount) changes.set(previous.cashAccount, -direction * BigInt(previous.amountCents));
+  if (item.cashAccount) {
+    if (item.cashAccount !== store.UNASSIGNED_CASH_ACCOUNT && item.cashAccount !== previous?.cashAccount
+      && !accounts.some(account => account.id === item.cashAccount)) {
+      throw new Error('A conta selecionada mudou. Atualize a Carteira e escolha novamente.');
+    }
+    changes.set(item.cashAccount, (changes.get(item.cashAccount) ?? 0n) + direction * BigInt(item.amountCents));
+  }
+  if (!changes.size) return data;
+
+  const delta = [...changes.values()].reduce((sum, amount) => sum + amount, 0n);
+  const updated = { ...data, balance: Number(BigInt(data.balance) + delta) };
+  if (!accounts.length) return updated;
+
+  let unassigned = BigInt(data.cashUnassigned ?? 0) + delta;
+  updated.cashAccounts = data.cashAccounts.map(account => {
+    const amount = changes.get(account.id) ?? 0n;
+    unassigned -= amount;
+    const amountCents = Number(BigInt(account.amountCents) + amount);
+    if (!Number.isSafeInteger(amountCents)) throw new Error('Saldo da conta fora do intervalo.');
+    return amount ? { ...account, amountCents } : account;
+  });
+  updated.cashUnassigned = Number(unassigned);
+  return updated;
 }
 
 async function saveWalletItem(c, list, item, previous, active = () => true) {
@@ -116,18 +202,26 @@ async function saveWalletItem(c, list, item, previous, active = () => true) {
     const record = await readWalletFile(c, branch);
     const entries = record.data[list] || [];
     const found = entries.find(existing => existing.id === item.id);
-    const matches = list === 'subscriptions' ? sameSubscription : (recorded, expected) => recorded && expected &&
-      Object.keys(expected).every(key => (recorded[key] ?? (key === 'active' ? true : null)) === (expected[key] ?? null));
+    // Compare apenas campos persistidos. A UI acrescenta metadados de apresentação
+    // (ex.: "kind": "Rendas"), que não existem no JSON e não são conflito.
+    const fields = ['id', 'title', 'amountCents', 'date', 'status', 'month', 'note', 'assured', 'funding', 'cashAccount'];
+    const matches = list === 'subscriptions' ? sameSubscription
+      : (recorded, expected) => Boolean(recorded && expected) &&
+        fields.every(key => (recorded[key] ?? null) === (expected[key] ?? null));
     if (matches(found, item)) return record;
     if ((found || previous) && !matches(found, previous)) {
       throw new Error('O registro mudou na Carteira. Atualize o Grana antes de tentar novamente.');
     }
-    if (list === 'payments' && item.date && !item.date.startsWith(record.data.paymentMonth + '-')) {
+    if (list === 'payments' && item.date && !item.date.startsWith((item.month || record.data.paymentMonth) + '-')) {
       throw new Error('A data da despesa precisa estar no mês vigente da Carteira.');
     }
     const updated = found ? entries.map(existing => existing.id === item.id ? { ...existing, ...item } : existing) : [...entries, item];
-    const data = { ...record.data, [list]: updated };
-    store.centralWalletPlan(data);
+    let data = { ...record.data, [list]: updated };
+    const plan = store.centralWalletPlan(data);
+    if (list !== 'subscriptions') {
+      data = applyWalletCashMovement(data, list, item, found, plan.cashAccounts);
+      store.centralWalletPlan(data);
+    }
     if (!active()) throw new Error('Destranque o Grana para voltar à Carteira.');
     let res;
     try {

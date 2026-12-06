@@ -805,25 +805,53 @@ function walletDate(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && keyOf(parseKey(value)) === value;
 }
 
+export const UNASSIGNED_CASH_ACCOUNT = '@cash';
+
 function walletItems(items, statuses, paymentMonth) {
   if (!Array.isArray(items) || items.length > 200) throw new Error('Confira os lançamentos da Carteira na Central.');
   const ids = new Set();
   return items.map(item => {
-    const { id, title, amountCents, date, status, month, funding } = item || {};
+    const { id, title, amountCents, date, status, note, month, assured, funding, cashAccount } = item || {};
     if (typeof id !== 'string' || !/^[a-z0-9_-]{1,80}$/.test(id) || ids.has(id) || typeof title !== 'string'
       || !title.trim() || title.length > 120 || !(Number.isSafeInteger(amountCents) && amountCents > 0 || paymentMonth && amountCents === null)
       || !statuses.includes(status) || (date != null && (!walletDate(date) || (paymentMonth && !date.startsWith(month || paymentMonth))))) {
       throw new Error('Há um lançamento inválido ou repetido na Carteira da Central.');
     }
     if (month !== undefined && (typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month))) throw new Error('Mês inválido.');
+    if (assured !== undefined && (statuses[1] !== 'received' || typeof assured !== 'boolean')) throw new Error('Confiança da receita inválida.');
     if (funding != null && (funding !== 'investment' || !paymentMonth || status !== 'paid' || amountCents === null)) {
       throw new Error('Origem de pagamento inválida na Carteira.');
     }
+    if (cashAccount != null && (status !== statuses[1] || funding || amountCents === null || typeof cashAccount !== 'string'
+      || (cashAccount !== UNASSIGNED_CASH_ACCOUNT && !/^[a-z0-9_-]+$/.test(cashAccount)))) {
+      throw new Error('Conta da baixa inválida na Carteira.');
+    }
     ids.add(id);
+    if (note !== undefined && (typeof note !== 'string' || note.length > 500)) throw new Error('Observação inválida na Carteira.');
     return {
       id, title: title.trim(), amountCents, date: date ?? null, status,
-      ...(month ? { month } : {}), ...(funding ? { funding } : {}),
+      ...(month ? { month } : {}), ...(note ? { note } : {}),
+      ...(assured === true ? { assured: true } : {}), ...(funding ? { funding } : {}),
+      ...(cashAccount ? { cashAccount } : {}),
     };
+  });
+}
+
+function walletTransfers(items = [], accounts = []) {
+  if (!Array.isArray(items) || items.length > 100) throw new Error('Confira as transferências da Carteira.');
+  const ids = new Set();
+  return items.map(item => {
+    const { id, title, amountCents, destination, date, month, status } = item || {};
+    if (typeof id !== 'string' || !/^[a-z0-9_-]{1,80}$/.test(id) || ids.has(id)
+      || typeof title !== 'string' || !title.trim() || title.length > 120
+      || !Number.isSafeInteger(amountCents) || amountCents <= 0
+      || typeof destination !== 'string' || !accounts.some(account => account.id === destination)
+      || (date != null && !walletDate(date))
+      || typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)
+      || !['planned', 'completed', 'cancelled'].includes(status)
+      || (status === 'completed' && !date)) throw new Error('Transferência inválida na Carteira.');
+    ids.add(id);
+    return { id, title: title.trim(), amountCents, destination, date: date ?? null, month, status };
   });
 }
 
@@ -833,10 +861,54 @@ export function centralWalletPlan(data) {
       || typeof paymentMonth !== 'string' || !walletDate(`${paymentMonth}-01`)) {
     throw new Error('Confira o saldo e o mês das contas no arquivo da Central.');
   }
+  const investmentAccounts = Array.isArray(data.investmentAccounts) && data.investmentAccounts.length <= 20
+    && data.investmentAccounts.every(entry => typeof entry.id === 'string' && /^[a-z0-9_-]+$/.test(entry.id)
+      && typeof entry.label === 'string' && entry.label.length <= 70
+      && Number.isSafeInteger(entry.amountCents) && entry.amountCents >= 0)
+    && data.investmentAccounts.reduce((sum, entry) => sum + entry.amountCents, 0) === invested
+    ? data.investmentAccounts.map(entry => ({ id: entry.id, label: entry.label, amountCents: entry.amountCents, estimated: entry.estimated === true })) : [];
+  const cashUnassigned = data.cashUnassigned ?? 0;
+  if (!Number.isSafeInteger(cashUnassigned)) throw new Error('Ajuste de saldo inválido na Carteira.');
+  const cashAccounts = Array.isArray(data.cashAccounts) && data.cashAccounts.length <= 20
+    && new Set(data.cashAccounts.map(entry => entry?.id)).size === data.cashAccounts.length
+    && data.cashAccounts.every(entry => entry && typeof entry.id === 'string' && /^[a-z0-9_-]+$/.test(entry.id)
+      && typeof entry.label === 'string' && entry.label.length <= 70
+      && Number.isSafeInteger(entry.amountCents))
+    && data.cashAccounts.reduce((sum, entry) => sum + BigInt(entry.amountCents), BigInt(cashUnassigned)) === BigInt(balance)
+    ? data.cashAccounts.map(entry => ({ id: entry.id, label: entry.label,
+      amountCents: entry.amountCents, estimated: entry.estimated === true })) : [];
+  const loyaltyPrograms = Array.isArray(data.loyaltyPrograms) && data.loyaltyPrograms.length <= 20
+    ? data.loyaltyPrograms.filter(entry => entry && typeof entry.id === 'string'
+      && /^[a-z0-9-]{1,40}$/.test(entry.id)
+      && typeof entry.name === 'string' && entry.name.length <= 70
+      && ['points', 'miles'].includes(entry.kind)
+      && (entry.balance === null || (Number.isSafeInteger(entry.balance) && entry.balance >= 0)))
+      .map(entry => ({
+        id: entry.id, name: entry.name, kind: entry.kind, balance: entry.balance,
+        ...(typeof entry.club === 'string' ? { club: entry.club } : {}),
+        ...(Number.isSafeInteger(entry.monthlyBonus) ? { monthlyBonus: entry.monthlyBonus } : {}),
+        ...(typeof entry.status === 'string' ? { status: entry.status } : {}),
+        ...(typeof entry.card === 'string' ? { card: entry.card } : {}),
+        ...(typeof entry.tier === 'string' ? { tier: entry.tier } : {}),
+        ...(Number.isSafeInteger(entry.qualifyingPoints) && entry.qualifyingPoints >= 0 ? { qualifyingPoints: entry.qualifyingPoints } : {}),
+        ...(Number.isSafeInteger(entry.pointsToNextTier) && entry.pointsToNextTier >= 0 ? { pointsToNextTier: entry.pointsToNextTier } : {}),
+        ...(typeof entry.nextTier === 'string' ? { nextTier: entry.nextTier } : {}),
+        ...(typeof entry.milesExpiration === 'string' ? { milesExpiration: entry.milesExpiration } : {}),
+        ...(typeof entry.updatedAt === 'string' ? { updatedAt: entry.updatedAt } : {}),
+      })) : [];
   return { date, balance, invested, balanceEstimated, paymentMonth,
     receivables: walletItems(receivables, ['pending', 'received']),
     payments: walletItems(payments, ['pending', 'paid'], paymentMonth),
-    subscriptions: normalizeSubscriptions(subscriptions) };
+    subscriptions: normalizeSubscriptions(subscriptions),
+    investmentAccounts,
+    cashAccounts,
+    cashUnassigned,
+    loyaltyPrograms,
+    transfers: walletTransfers(data.transfers, investmentAccounts),
+    spendingSummary: data.spendingSummary && /^\d{4}-\d{2}$/.test(data.spendingSummary.month || '')
+      && Array.isArray(data.spendingSummary.categories)
+      && data.spendingSummary.categories.every(entry => typeof entry.label === 'string' && Number.isSafeInteger(entry.amountCents) && entry.amountCents >= 0)
+      ? { month: data.spendingSummary.month, categories: data.spendingSummary.categories.map(entry => ({ label: entry.label, amountCents: entry.amountCents })) } : null };
 }
 
 export async function applyCentralWallet({ data, sha, source }, { reset = false } = {}) {
