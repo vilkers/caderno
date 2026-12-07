@@ -4,6 +4,8 @@ import { keyOf, parseKey } from '../js/utils.js';
 const marker = 'Caderno ID: ';
 const listPath = '/users/@me/lists';
 const taskPath = id => `/lists/${encodeURIComponent(id)}/tasks`;
+const individualTaskPath = (board, id) => `${taskPath(board)}/${encodeURIComponent(id)}`;
+const byPosition = (a, b) => (a.position || '').localeCompare(b.position || '');
 export const dateOf = task => task.due?.slice(0, 10) || '';
 export const highPriority = task => task.notes?.split('\n').includes('Prioridade: alta') ?? false;
 
@@ -31,7 +33,8 @@ export async function loadBoards(token) {
   return Promise.all(boards.map(async board => ({
     id: board.id,
     title: board.title,
-    tasks: await list(token, taskPath(board.id), { maxResults: '100', showCompleted: 'true', showHidden: 'true' }),
+    tasks: (await list(token, taskPath(board.id), { maxResults: '100', showCompleted: 'true', showHidden: 'true', showDeleted: 'true' }))
+      .sort(byPosition),
   })));
 }
 
@@ -41,7 +44,18 @@ export function createTask(token, board, title, due, notes) {
 }
 
 export function changeTask(token, board, id, fields) {
-  return googleRequest(token, `${taskPath(board)}/${encodeURIComponent(id)}`, 'PATCH', fields);
+  return googleRequest(token, individualTaskPath(board, id), 'PATCH', fields);
+}
+
+export function moveTask(token, board, task, previous) {
+  const params = new URLSearchParams();
+  if (task.parent) params.set('parent', task.parent);
+  if (previous) params.set('previous', previous);
+  return googleRequest(token, `${individualTaskPath(board, task.id)}/move?${params}`, 'POST');
+}
+
+export function deleteTask(token, board, id) {
+  return googleRequest(token, individualTaskPath(board, id), 'DELETE');
 }
 
 export function changeTaskStatus(token, board, id, status) {

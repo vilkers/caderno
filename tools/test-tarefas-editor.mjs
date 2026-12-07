@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { changeTaskStatus, editableNotes, editorFields, highPriority } from '../tarefas/backend.js';
+import { changeTaskStatus, deleteTask, moveTask, editableNotes, editorFields, highPriority } from '../tarefas/backend.js';
 import { tasksByDay } from '../tarefas/calendar.js';
 import { bindCompletionSwipe, taskQueues } from '../tarefas/flow.js';
 
@@ -33,6 +33,11 @@ assert.equal(tasksByDay(boards, '').has(''), false);
 const { next, shown } = taskQueues(boards, 'a', 'today', '2026-11-23');
 assert.equal(next.task.id, task.id);
 assert.equal(shown.length, 0, 'próxima tarefa continua sem duplicação na lista');
+assert.equal(taskQueues(boards, 'a', 'today', '2026-11-22').next, undefined);
+assert.equal(taskQueues(boards, 'a', 'done', '2026-11-23').next, undefined);
+const manual = [{ ...boards[0], tasks: [...boards[0].tasks].reverse() }];
+assert.equal(taskQueues(manual, 'a', 'open', '2026-11-23').next.task.id, 'four');
+assert.equal(taskQueues(manual, 'a', 'today', '2026-11-23').next.task.id, 'one');
 
 const finished = [{ ...task, id: 'first', status: 'completed', completed: '2026-11-22T00:00:00Z' },
   { ...task, id: 'last', status: 'completed', completed: '2026-11-23T00:00:00Z' }];
@@ -51,6 +56,21 @@ try {
   const reopened = await changeTaskStatus('token-ficticio', 'a', 'one', 'needsAction');
   assert.equal(reopened.status, 'needsAction');
   assert.equal(reopened.completed, null);
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.body, undefined);
+    assert.equal(new URL(url).pathname, '/tasks/v1/lists/a/tasks/one/move');
+    assert.equal(new URL(url).searchParams.get('parent'), 'parent/1');
+    assert.equal(new URL(url).searchParams.get('previous'), 'sibling/2');
+    return Response.json({ id: 'one' });
+  };
+  await moveTask('token-ficticio', 'a', { id: 'one', parent: 'parent/1' }, 'sibling/2');
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, 'DELETE');
+    assert.match(url, /\/lists\/a\/tasks\/one$/);
+    return new Response(null, { status: 204 });
+  };
+  await deleteTask('token-ficticio', 'a', 'one');
 } finally { globalThis.fetch = originalFetch; }
 
 // Event-level regression checks: no completion on cancellation or vertical scroll.

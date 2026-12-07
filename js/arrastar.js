@@ -1,103 +1,113 @@
-/* arrastar.js — ordenar lista pegando e arrastando.
-
-   Feito com Pointer Events, então mouse, dedo e caneta seguem o mesmo
-   caminho. A pega é um punho dedicado (⠿): sem isso, no celular o gesto
-   briga com a rolagem da página. Setas ↑↓ no teclado fazem o mesmo, porque
-   arrastar não é acessível sozinho. */
-
-const meio = n => { const r = n.getBoundingClientRect(); return r.top + r.height / 2; };
-
-/**
- * @param {HTMLElement} lista  container direto dos itens
- * @param {string} itemSel     seletor dos itens
- * @param {string} pegaSel     seletor da pega dentro do item
- * @param {(ids: string[]) => void} aoSoltar  recebe a nova ordem de data-id
- */
-export function listaArrastavel(lista, { itemSel, pegaSel, aoSoltar }) {
+/* A pega dedicada mantém a rolagem disponível no restante da linha. */
+export function listaArrastavel(lista, { itemSel, pegaSel, aoSoltar, podeMover = () => true }) {
   const itens = () => [...lista.querySelectorAll(itemSel)];
-  const ids = () => itens().map(n => n.dataset.id);
+  const salvar = item => aoSoltar(itens().map(node => node.dataset.id), item.dataset.id);
+  let arrasto;
 
-  lista.querySelectorAll(pegaSel).forEach(pega => {
-    const item = pega.closest(itemSel);
-    if (!item) return;
+  for (const pega of lista.querySelectorAll(pegaSel)) {
+    // :scope se refere à lista nos seletores recebidos.
+    const item = itens().find(node => node.contains(pega));
+    if (!item) continue;
 
-    /* ── teclado ── */
-    pega.addEventListener('keydown', e => {
-      const passo = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-      if (!passo) return;
-      e.preventDefault();
-      const lista0 = itens();
-      const i = lista0.indexOf(item);
-      const j = i + passo;
-      if (j < 0 || j >= lista0.length) return;
-      passo < 0 ? lista.insertBefore(item, lista0[j]) : lista.insertBefore(lista0[j], item);
-      pega.focus();
-      aoSoltar(ids());
+    pega.addEventListener('keydown', event => {
+      const passo = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+      if (!passo || arrasto || pega.disabled || !podeMover()) return;
+      event.preventDefault();
+      const ordem = itens();
+      const vizinho = ordem[ordem.indexOf(item) + passo];
+      if (!vizinho) return;
+      if (passo < 0) vizinho.before(item);
+      else vizinho.after(item);
+      pega.focus({ preventScroll: true });
+      item.scrollIntoView({ block: 'nearest' });
+      salvar(item);
     });
 
-    /* ── ponteiro ── */
-    pega.addEventListener('pointerdown', e => {
-      if (e.button !== undefined && e.button !== 0) return;
-      e.preventDefault();
-      pega.setPointerCapture(e.pointerId);
+    pega.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !event.isPrimary || arrasto || pega.disabled || !podeMover()) return;
+      const { pointerId, clientY: inicio } = event;
+      const ordem = itens();
+      const ponto = inicio - item.getBoundingClientRect().top;
+      let y = inicio, quadro, movendo = false;
+      arrasto = item;
 
-      const ordemInicial = ids();
-      /* Onde, dentro do item, o dedo encostou. É a única coisa que não muda
-         durante o arrasto — e é por isso que ela é a âncora.
-
-         Antes o deslocamento era medido a partir do ponto de partida do dedo
-         (`ev.clientY - y0`). Só que a cada troca de lugar o item pula uma
-         linha inteira no layout, e o deslocamento continuava contando do
-         zero antigo: o retângulo corria na frente do dedo, disparava a troca
-         seguinte sozinho, e um item arrastado três posições ia parar no fim
-         da lista. Havia um `reancorar()` pra corrigir isso, mas o `mover`
-         seguinte recalculava do zero velho e jogava a correção fora.
-
-         Agora a posição é sempre derivada de onde o item ESTÁ, não de onde
-         ele estava — o que também acerta lista de linhas com alturas
-         diferentes, que é o caso de uma tarefa de três linhas no meio de
-         tarefas de uma. */
-      const pegadaNoItem = e.clientY - item.getBoundingClientRect().top;
-
-      item.classList.add('arrastando');
-      lista.classList.add('arrastando-lista');
-      document.body.style.userSelect = 'none';
-
-      /* põe o item sob o dedo, medindo a posição real (sem a máscara) */
-      const posicionar = y => {
+      // A lista fica no lugar durante a troca das linhas e mantém a captura do ponteiro.
+      const posicionar = () => {
         item.style.transform = '';
-        const base = item.getBoundingClientRect().top;
-        item.style.transform = `translateY(${y - pegadaNoItem - base}px)`;
+        const base = item.getBoundingClientRect();
+        item.style.transform = `translateY(${y - ponto - base.top}px)`;
+        const centro = y - ponto + base.height / 2;
+        const outros = itens().filter(node => node !== item);
+        const destino = outros.find(node => {
+          const linha = node.getBoundingClientRect();
+          return centro < linha.top + linha.height / 2;
+        });
+        if (destino ? item.nextElementSibling === destino : item === lista.lastElementChild) return;
+        lista.insertBefore(item, destino || null);
+        item.style.transform = '';
+        item.style.transform = `translateY(${y - ponto - item.getBoundingClientRect().top}px)`;
+      };
+
+      const rolar = () => {
+        if (!lista.isConnected) { terminar(false); return; }
+        const margem = 72;
+        const distancia = Math.max(0, margem - y) - Math.max(0, y - (window.innerHeight - margem));
+        if (distancia) {
+          const antes = window.scrollY;
+          window.scrollBy(0, -Math.sign(distancia) * Math.min(20, Math.abs(distancia) / 5));
+          if (window.scrollY !== antes) posicionar();
+        }
+        quadro = requestAnimationFrame(rolar);
       };
 
       const mover = ev => {
-        posicionar(ev.clientY);
-        const centro = meio(item);
-        for (const outro of itens()) {
-          if (outro === item) continue;
-          const m = meio(outro);
-          const estaDepois = outro.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING;
-          if (estaDepois && centro < m) { lista.insertBefore(item, outro); posicionar(ev.clientY); break; }
-          if (!estaDepois && centro > m) { lista.insertBefore(outro, item); posicionar(ev.clientY); break; }
+        if (ev.pointerId !== pointerId) return;
+        y = ev.clientY;
+        if (!movendo) {
+          if (Math.abs(y - inicio) < 6) return;
+          movendo = true;
+          lista.setPointerCapture(pointerId);
+          item.classList.add('arrastando');
+          lista.classList.add('arrastando-lista');
+          quadro = requestAnimationFrame(rolar);
         }
+        if (ev.cancelable) ev.preventDefault();
+        posicionar();
       };
 
-      const soltar = () => {
-        pega.removeEventListener('pointermove', mover);
-        pega.removeEventListener('pointerup', soltar);
-        pega.removeEventListener('pointercancel', cancelar);
+      const soltar = ev => { if (ev.pointerId === pointerId) terminar(true); };
+      const cancelar = ev => { if (ev.pointerId === pointerId) terminar(false); };
+      const perderCaptura = ev => { if (ev.target === lista) cancelar(ev); };
+      const escapar = ev => { if (ev.key === 'Escape') terminar(false); };
+      function terminar(confirmado) {
+        arrasto = null;
+        document.removeEventListener('pointermove', mover);
+        document.removeEventListener('pointerup', soltar);
+        document.removeEventListener('pointercancel', cancelar);
+        document.removeEventListener('keydown', escapar);
+        lista.removeEventListener('lostpointercapture', perderCaptura);
+        if (lista.hasPointerCapture(pointerId)) lista.releasePointerCapture(pointerId);
+        cancelAnimationFrame(quadro);
         item.style.transform = '';
         item.classList.remove('arrastando');
         lista.classList.remove('arrastando-lista');
-        document.body.style.userSelect = '';
-        const nova = ids();
-        if (nova.join() !== ordemInicial.join()) aoSoltar(nova);
-      };
-      const cancelar = () => { item.style.transform = ''; soltar(); };
+        if (!movendo || !lista.isConnected) return;
+        const mudou = ordem.some((node, i) => node !== lista.children[i]);
+        if (!confirmado || !podeMover()) {
+          if (mudou) lista.append(...ordem);
+          return;
+        }
+        if (mudou) {
+          pega.focus({ preventScroll: true });
+          salvar(item);
+        }
+      }
 
-      pega.addEventListener('pointermove', mover);
-      pega.addEventListener('pointerup', soltar);
-      pega.addEventListener('pointercancel', cancelar);
+      document.addEventListener('pointermove', mover, { passive: false });
+      document.addEventListener('pointerup', soltar);
+      document.addEventListener('pointercancel', cancelar);
+      document.addEventListener('keydown', escapar);
+      lista.addEventListener('lostpointercapture', perderCaptura);
     });
-  });
+  }
 }

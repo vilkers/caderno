@@ -10,18 +10,34 @@ export function orderedTasks(boards, area) {
 }
 
 export function taskQueues(boards, area, filter, today) {
-  const tasks = orderedTasks(boards, area);
-  const next = tasks.find(({ task }) => task.status !== 'completed');
+  const board = filter === 'open' && boards.find(board => board.id === area);
+  const tasks = board ? taskGroups(board).flatMap(group => group.tasks.map(task => ({ task, board }))) : orderedTasks(boards, area);
   const limit = filter === 'week' ? addDays(today, 6) : today;
   const shown = tasks.filter(entry => {
     const { task } = entry;
     if (task.status === 'completed') return filter === 'done';
-    if (entry === next || filter === 'done') return false;
+    if (filter === 'done') return false;
     const date = dateOf(task);
     return filter === 'open' || (date && date <= limit);
   });
-  if (filter === 'done') shown.sort((a, b) => (b.task.completed || b.task.updated || '').localeCompare(a.task.completed || a.task.updated || ''));
-  return { next, shown };
+  if (filter === 'done') {
+    shown.sort((a, b) => (b.task.completed || b.task.updated || '').localeCompare(a.task.completed || a.task.updated || ''));
+    return { shown };
+  }
+  return { next: shown.shift(), shown };
+}
+
+// Google positions are relative to siblings. Keep each group in its saved order.
+export function taskGroups(board) {
+  const groups = new Map([['', []]]);
+  for (const task of board.tasks) {
+    if (task.deleted || task.hidden || task.status === 'completed') continue;
+    const parent = task.parent || '';
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push(task);
+  }
+  const titles = new Map(board.tasks.map(task => [task.id, task.title]));
+  return [...groups].map(([parent, tasks]) => ({ parent, tasks, title: titles.get(parent) }));
 }
 
 export function bindCompletionSwipe(track, hint, action) {
