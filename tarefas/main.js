@@ -3,9 +3,10 @@ import { CLIENT_KEY, DEFAULT_CLIENT_ID, loadIdentity, requestGoogleGrant } from 
 import * as biometria from '../js/biometria.js';
 import * as vault from '../js/vault.js';
 import { TASK_EXPORT, openTransfer } from '../js/companion-transfer.js';
-import { loadBoards, createTask, changeTask, changeTaskStatus, editorFields, editableNotes, dateOf, highPriority, migrationPlan, importCaderno } from './backend.js';
-import { bindCompletionSwipe, taskQueues } from './flow.js';
+import { loadBoards, createTask, changeTask, changeTaskStatus, deleteTask, moveTask, editorFields, editableNotes, dateOf, highPriority, migrationPlan, importCaderno } from './backend.js';
+import { bindCompletionSwipe, taskQueues, taskGroups } from './flow.js';
 import { calendarPanel } from './calendar.js';
+import { listaArrastavel } from '../js/arrastar.js';
 
 const FACE_KEY = 'caderno.tarefas.face.v1';
 const SNAPSHOT = 'caderno.tarefas.copia.v1';
@@ -17,7 +18,7 @@ let feedback, feedbackTimer, lastTap, nextCheckAfter = 0;
 const pendingTasks = new Set();
 let boards = [], area = '', filter = 'today', epoch = 0, revision = 0;
 let snapshotWrite = Promise.resolve();
-let calendarOpen = false;
+let calendarOpen = false, orderMode = false;
 const calendarState = { month: todayKey().slice(0, 7), day: todayKey() };
 
 function currentSession() {
@@ -51,6 +52,7 @@ function resetSession() {
   area = '';
   filter = 'today';
   calendarOpen = false;
+  orderMode = false;
   calendarState.day = todayKey();
   calendarState.month = calendarState.day.slice(0, 7);
   pendingTasks.clear();
@@ -162,7 +164,7 @@ async function updateBoards(authorized = grant) {
 
 async function refreshOverview(message = '') {
   try {
-    if (await updateBoards() && document.querySelector('#taskOverview')) showTasks(message);
+    if (await updateBoards() && document.querySelector('#taskOverview') && !orderMode) showTasks(message);
   } catch (error) {
     if (document.querySelector('#taskOverview')) {
       if (!hasSession()) showTasks();
@@ -171,12 +173,16 @@ async function refreshOverview(message = '') {
   }
 }
 
-function saveTask(listId, task) {
+function saveTask(listId, task, previous) {
   revision++;
-  boards = boards.map(board => board.id !== listId ? board : {
-    ...board, tasks: board.tasks.some(item => item.id === task.id)
-      ? board.tasks.map(item => item.id === task.id ? task : item)
-      : [...board.tasks, task],
+  boards = boards.map(board => {
+    if (board.id !== listId) return board;
+    if (previous === undefined && board.tasks.some(item => item.id === task.id)) {
+      return { ...board, tasks: board.tasks.map(item => item.id === task.id ? task : item) };
+    }
+    const tasks = board.tasks.filter(item => item.id !== task.id);
+    tasks.splice(previous ? tasks.findIndex(item => item.id === previous) + 1 : 0, 0, task);
+    return { ...board, tasks };
   });
   void rememberTasks();
 }
@@ -224,6 +230,9 @@ function updateWriteControls(root = document) {
     sync.setAttribute('aria-disabled', String(Boolean(syncing || pendingTasks.size)));
     sync.setAttribute('aria-busy', String(Boolean(syncing)));
   }
+  for (const button of root.querySelectorAll('[data-order-control]')) {
+    button.setAttribute('aria-disabled', String(Boolean(syncing || pendingTasks.size)));
+  }
 }
 
 function taskKey(task, board) {
@@ -245,7 +254,7 @@ function overviewPosition() {
   if (!overview) return null;
   const focused = document.activeElement;
   const active = overview.contains(focused) ? focused : null;
-  const anchors = window.scrollY > 0 ? [...overview.querySelectorAll('[data-task-row], #taskListTitle, .task-calendar-header')]
+  const anchors = window.scrollY > 0 ? [...overview.querySelectorAll('[data-task-row], #taskListTitle, #taskOrderTitle, .task-calendar-header')]
     .map(node => ({ row: node.dataset.taskRow, selector: node.id ? '#' + node.id : '.task-calendar-header', y: node.getBoundingClientRect().top }))
     .filter(anchor => anchor.y > -48 && anchor.y < window.innerHeight).slice(0, 5) : [];
   return { focus: active?.dataset.focus, day: active?.dataset.day, fallback: active?.dataset.focusFallback,
@@ -319,8 +328,12 @@ function showTasks(message = '', position = overviewPosition()) {
       if (document.querySelector('#taskOverview')) showTasks(result ? 'Tarefas sincronizadas.' : '');
     },
   });
-  const picker = el('select', { 'data-focus': 'list-picker', onchange: event => { area = event.currentTarget.value; showTasks(); } }, [
-    el('option', { value: '', text: 'Todas as listas' }),
+  const picker = el('select', { 'data-focus': 'list-picker', onchange: event => {
+    if (orderMode && pendingTasks.size) { event.currentTarget.value = area; return; }
+    area = event.currentTarget.value;
+    showTasks();
+  } }, [
+    orderMode ? null : el('option', { value: '', text: 'Todas as listas' }),
     ...boards.map(board => el('option', { value: board.id, selected: area === board.id, text: board.title })),
   ]);
   const calendarSlot = el('div.task-calendar-slot', { id: 'taskCalendarSlot', hidden: !calendarOpen });
@@ -353,8 +366,11 @@ function showTasks(message = '', position = overviewPosition()) {
     ]);
     render(overview);
   }
-  overview.querySelector('#taskSurface').replaceChildren(
-    nextTaskCard(next, connected),
+  const surface = overview.querySelector('#taskSurface');
+  if (orderMode) {
+    surface.replaceChildren(orderPanel(picker, refresh, connected));
+  } else surface.replaceChildren(...[
+    filter !== 'done' ? nextTaskCard(next, connected) : null,
     el('div.task-toolbar', {}, [
       connected && boards.length ? el('button.primary', { type: 'button', text: '+ Nova tarefa', 'data-focus': 'create', onclick: () => editTask() }) : null,
       calendarToggle,
@@ -365,6 +381,17 @@ function showTasks(message = '', position = overviewPosition()) {
     el('section.panel.task-list-panel', { 'aria-labelledby': 'taskListTitle' }, [
       el('div.task-list-header', {}, [
         el('h2', { id: 'taskListTitle', tabindex: '-1', text: 'Tarefas da lista' }),
+        connected && boards.length ? el('button.task-order-entry', { type: 'button', text: 'Reordenar', 'data-focus': 'order-entry',
+          onclick: () => {
+            if (pendingTasks.size || syncing) return;
+            revision++;
+            area ||= next?.board.id || boards[0].id;
+            orderMode = true;
+            showTasks('', null);
+            window.scrollTo(0, 0);
+            document.querySelector('#taskOrderTitle').focus({ preventScroll: true });
+          },
+        }) : null,
         el('label.task-list-picker', {}, [el('span.task-sr-only', { text: 'Lista do Google Tasks' }), picker]),
       ]),
       el('div.tabs.task-filters', { role: 'group', 'aria-label': 'Filtro de tarefas' }, FILTERS.map(([id, text]) => el('button', {
@@ -381,23 +408,115 @@ function showTasks(message = '', position = overviewPosition()) {
         el('button', { type: 'button', text: 'Trancar', onclick: () => lock() }),
       ]),
     ]),
-  );
+  ].filter(Boolean));
   if (message) showFeedback(message);
   else paintFeedback();
   updateWriteControls(overview);
   restoreOverview(overview, position);
 }
 
-function taskMeta(task, board) {
+function orderPanel(picker, refresh, connected) {
+  const board = boards.find(board => board.id === area) || boards[0];
+  if (board) area = board.id;
+  const groups = board ? taskGroups(board).filter(group => group.tasks.length) : [];
+  const available = () => hasSession() && !syncing && !pendingTasks.size;
+  const groupViews = groups.map(({ parent, title, tasks }) => {
+    const handles = tasks.length > 1 && connected;
+    const save = (ids, id) => {
+      const task = tasks.find(task => task.id === id);
+      const previous = ids[ids.indexOf(id) - 1] || null;
+      return saveOrder(board, task, previous);
+    };
+    const list = el('ul.tasks-list.task-sort-list', { 'aria-label': parent ? title || 'Subtarefas' : 'Tarefas principais' });
+    for (const [index, task] of tasks.entries()) {
+      const id = 'order-' + taskKey(task, board);
+      const controls = el('div.task-move-buttons', { hidden: true }, [
+        [-1, 'Subir'], [1, 'Descer'],
+      ].map(([step, label]) => el('button', {
+        type: 'button', text: label, 'aria-label': label + ': ' + task.title, disabled: !tasks[index + step], 'data-order-control': '',
+        onclick: () => {
+          if (!available()) return;
+          findByData(list, 'focus', id)?.focus({ preventScroll: true });
+          const ids = tasks.map(item => item.id);
+          ids.splice(index, 1);
+          ids.splice(index + step, 0, task.id);
+          void save(ids, task.id);
+        },
+      })));
+      const handle = handles ? el('button.task-sort-handle', {
+        type: 'button', 'data-focus': id, 'data-focus-fallback': '#taskOrderTitle', 'data-order-control': '',
+        'aria-label': 'Mover: ' + task.title, 'aria-describedby': 'taskOrderHint', 'aria-expanded': 'false',
+        onclick: event => {
+          if (!available()) return;
+          controls.hidden = !controls.hidden;
+          event.currentTarget.setAttribute('aria-expanded', String(!controls.hidden));
+        },
+      }, [el('span', { 'aria-hidden': 'true', text: '⠿' })]) : null;
+      list.append(el('li.task-sort-row', { 'data-id': task.id, 'data-task-row': id }, [
+        el('div.task-sort-copy', {}, [el('span.task-title', { text: task.title }),
+          el('p.task-row-meta', { text: taskMeta(task, board, false) })]),
+        handle, handles ? controls : null,
+      ]));
+    }
+    if (handles) listaArrastavel(list, { itemSel: '.task-sort-row', pegaSel: '.task-sort-handle', podeMover: available, aoSoltar: save });
+    return el('div.task-sort-group', {}, [parent ? el('h3', { text: title ? 'Subtarefas de ' + title : 'Subtarefas' }) : null, list]);
+  });
+  return el('section.panel.stack.task-order-panel', { 'aria-labelledby': 'taskOrderTitle' }, [
+    el('div.task-list-header', {}, [
+      el('h2', { id: 'taskOrderTitle', tabindex: '-1', text: 'Reordenar tarefas' }),
+      el('button.primary', { type: 'button', text: 'Concluir ordenação', 'data-order-control': '',
+        onclick: () => {
+          if (pendingTasks.size || syncing) return;
+          orderMode = false;
+          filter = 'open';
+          showTasks('', null);
+          const target = document.querySelector('.task-order-entry') || document.querySelector('#taskListTitle');
+          target.focus();
+        },
+      }),
+    ]),
+    el('label.task-order-picker', {}, ['Lista', picker]),
+    connected
+      ? el('p.muted.task-order-hint', { id: 'taskOrderHint', text: 'Arraste pela alça ou toque nela para subir ou descer. A ordem é salva no Google Tasks.' })
+      : refresh,
+    ...groupViews,
+    !groups.length ? el('p.muted', { text: 'Nenhuma tarefa aberta nesta lista.' }) : null,
+  ]);
+}
+
+async function saveOrder(board, task, previous) {
+  const position = overviewPosition();
+  const session = currentSession();
+  const key = taskKey(task, board);
+  beginWrite(key);
+  showFeedback('Salvando ordem…', { waiting: true });
+  let error;
+  try {
+    const saved = await session.request(token => moveTask(token, board.id, task, previous));
+    if (session.current()) saveTask(board.id, saved, previous);
+  } catch (failure) { error = failure; }
+  if (!session.current()) return;
+  pendingTasks.delete(key);
+  showTasks('', position);
+  showFeedback(error ? (hasSession() ? 'Não consegui salvar a ordem. Tente novamente.' : error.message) : 'Ordem salva.',
+    { error: Boolean(error) });
+}
+
+function taskMeta(task, board, includeBoard = true) {
   const due = dateOf(task);
-  return [board.title, due ? humanDay(due) : 'Sem prazo', highPriority(task) ? '⭐ Prioridade alta' : '', editableNotes(task) ? '📝 Notas' : ''].filter(Boolean).join(' · ');
+  return [includeBoard && board.title, due ? humanDay(due) : 'Sem prazo', highPriority(task) ? '⭐ Prioridade alta' : '', editableNotes(task) ? '📝 Notas' : ''].filter(Boolean).join(' · ');
 }
 
 function nextTaskCard(next, connected) {
   const heading = el('h2', { id: 'nextTaskTitle', tabindex: '-1', text: 'Próxima tarefa' });
   if (!next) {
+    const hasOpen = filter !== 'open' && taskQueues(boards, area, 'open', todayKey()).next;
     return el('section.task-focus.task-focus-empty', { 'aria-labelledby': 'nextTaskTitle' }, [
-      heading, el('p', { text: boards.length ? 'Nenhuma tarefa pendente nesta seleção.' : 'Suas tarefas aparecem aqui depois da sincronização.' }),
+      heading, el('p', { text: boards.length ? 'Nenhuma tarefa pendente neste filtro.' : 'Suas tarefas aparecem aqui depois da sincronização.' }),
+      hasOpen ? el('div.task-focus-actions', {}, [el('button.task-focus-edit', {
+        type: 'button', text: 'Ver tarefas abertas', 'data-focus-fallback': '#nextTaskTitle',
+        onclick: () => { filter = 'open'; showTasks(); },
+      })]) : null,
     ]);
   }
   const { task, board } = next;
@@ -496,7 +615,7 @@ function taskRow(task, board, region) {
     label: completed ? 'Reabrir' : 'Concluir', className: 'button.task-check', icon: true, focusKey: rowKey + '-check', fallback,
   });
   const title = el('span.task-title', { text: task.title });
-  const metadata = el('span.task-row-meta', { text: taskMeta(task, board) });
+  const metadata = el('span.task-row-meta', { text: taskMeta(task, board, !area) });
   return el(completed ? 'li.task-row.task-row-done' : 'li.task-row', { 'data-task-row': rowKey }, [
     action,
     el('button.task-open', {
@@ -541,6 +660,14 @@ function editTask(task, board, initialDue = '') {
     el('option', { value: 'completed', selected: task?.status === 'completed', text: '✅ Concluída' }),
   ]);
   const status = el('p.status', { role: 'status' });
+  const remove = task ? el('button.task-delete-entry', { type: 'button', text: 'Excluir tarefa', hidden: !hasSession(),
+    onclick: () => confirmTaskDeletion(task, board, position, form, error => {
+      setError(status, error);
+      reconnect.hidden = false;
+      submit.hidden = remove.hidden = true;
+      reconnect.focus();
+    }),
+  }) : null;
   const reconnect = el('button.primary', { type: 'button', text: 'Reconectar Google', hidden: hasSession(), onclick: async () => {
     reconnect.disabled = true;
     const updated = await syncGoogle((message, error) => {
@@ -555,6 +682,7 @@ function editTask(task, board, initialDue = '') {
     if (updated) {
       reconnect.hidden = true;
       submit.hidden = false;
+      if (remove) remove.hidden = false;
       status.textContent = 'Google conectado. Você pode salvar.';
       submit.focus({ preventScroll: true });
     }
@@ -593,6 +721,7 @@ function editTask(task, board, initialDue = '') {
       setError(status, error);
       reconnect.hidden = hasSession();
       submit.hidden = !hasSession();
+      if (remove) remove.hidden = !hasSession();
     } finally {
       if (session.current()) { pendingTasks.delete(key); updateWriteControls(); }
       controls.forEach(control => { control.disabled = false; });
@@ -607,14 +736,69 @@ function editTask(task, board, initialDue = '') {
       ['Hoje', 0], ['Amanhã', 1], ['Em 1 semana', 7], ['Sem prazo', null],
     ].map(([text, days]) => el('button', { type: 'button', text, onclick: () => { due.value = days === null ? '' : addDays(todayKey(), days); } }))),
     el('div.task-editor-grid', {}, [
-      el('label', { for: 'taskEditPriority' }, ['Prioridade', priority]),
-      task ? el('label', { for: 'taskEditStatus' }, ['Estado', progress]) : el('label', { for: 'taskEditList' }, ['Lista', listInput]),
+      el('div', {}, [el('label', { for: 'taskEditPriority', text: 'Prioridade' }), priority]),
+      task ? el('div', {}, [el('label', { for: 'taskEditStatus', text: 'Estado' }), progress])
+        : el('div', {}, [el('label', { for: 'taskEditList', text: 'Lista' }), listInput]),
     ]),
-    el('div.actions', {}, [submit, reconnect, el('button', { type: 'button', text: 'Voltar', onclick: () => showTasks('', position) })]), status]);
+    el('div.actions', {}, [submit, reconnect, el('button', { type: 'button', text: 'Voltar', onclick: () => showTasks('', position) })]), status, remove]);
   submit.hidden = !hasSession();
   render(form);
   window.scrollTo(0, 0);
   form.querySelector('h2').focus({ preventScroll: true });
+}
+
+function confirmTaskDeletion(task, board, position, form, reconnect) {
+  const key = taskKey(task, board);
+  if (pendingTasks.has(key)) return;
+  const status = el('p.status', { role: 'status' });
+  const cancel = el('button', { type: 'button', text: 'Cancelar', autofocus: true, onclick: () => dialog.close() });
+  const confirm = el('button.task-delete-confirm', {
+    type: 'button', text: 'Excluir tarefa',
+    onclick: async () => {
+      if (pendingTasks.has(key)) return;
+      const session = currentSession();
+      beginWrite(key);
+      cancel.disabled = confirm.disabled = true;
+      status.classList.remove('error');
+      status.textContent = 'Excluindo do Google Tasks…';
+      try {
+        await session.request(token => deleteTask(token, board.id, task.id));
+        if (!session.current()) return;
+        saveTask(board.id, { ...task, deleted: true });
+        if (lastCompletion && taskKey(lastCompletion.task, lastCompletion.board) === key) lastCompletion = null;
+        pendingTasks.delete(key);
+        dialog.close();
+        if (form.isConnected) showTasks('', position);
+        showFeedback('Tarefa excluída.', { title: task.title });
+        if (board.tasks.some(item => item.parent === task.id && !item.deleted)) void refreshOverview();
+      } catch (error) {
+        if (!session.current()) return;
+        if (hasSession()) setError(status, new Error('Não consegui excluir. Tente novamente.'));
+        else {
+          dialog.close();
+          reconnect(error);
+        }
+      } finally {
+        if (session.current()) { pendingTasks.delete(key); updateWriteControls(); }
+        cancel.disabled = confirm.disabled = false;
+      }
+    },
+  });
+  const dialog = el('dialog.panel.task-delete-dialog', {
+    'aria-labelledby': 'taskDeleteTitle', 'aria-describedby': 'taskDeleteDescription',
+    oncancel: event => { if (pendingTasks.has(key)) event.preventDefault(); },
+    onclose: () => dialog.remove(),
+  }, [
+    el('h2', { id: 'taskDeleteTitle', text: 'Excluir tarefa?' }),
+    el('p.task-delete-name', { text: task.title }),
+    el('p.muted', { id: 'taskDeleteDescription', text: task.assignmentInfo
+      ? 'A tarefa será removida do Google Tasks e do local onde foi atribuída.'
+      : 'A tarefa será removida da lista no Google Tasks.' }),
+    el('div.actions', {}, [cancel, confirm]), status,
+  ]);
+  app.append(dialog);
+  dialog.showModal();
+  cancel.focus();
 }
 
 function showImport() {
@@ -666,7 +850,7 @@ function previewImport(records) {
 }
 
 function refreshOnReturn() {
-  if (document.hidden || !faceSecret || syncing || pendingTasks.size || !document.querySelector('#taskOverview')) return;
+  if (document.hidden || !faceSecret || syncing || pendingTasks.size || orderMode || !document.querySelector('#taskOverview')) return;
   if (grant && !hasSession()) showTasks();
   else if (hasSession() && Date.now() - (syncedAt || 0) > 60000) refreshOverview();
 }

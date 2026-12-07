@@ -22,12 +22,27 @@ try {
   const today = new Date().toLocaleDateString('en-CA');
   const items = [{ id: 'one', title: 'Investir (teste)', status: 'needsAction', due: today + 'T00:00:00.000Z', notes: 'Caderno ID: original\nConferir orçamento\nPrioridade: alta' },
     { id: 'two', title: 'Revisar projeto', status: 'needsAction', due: today + 'T00:00:00.000Z' }];
-  let patches = 0, failSave = false, holdPatch;
+  let patches = 0, moves = 0, deletes = 0, failSave = false, holdPatch;
   await page.route('https://tasks.googleapis.com/**', async route => {
     const req = route.request();
     if (req.url().includes('/users/@me/lists')) return route.fulfill({ json: { items: [{ id: 'board', title: 'Pessoal' }] } });
     if (req.method() === 'GET') return route.fulfill({ json: { items } });
     if (failSave) { failSave = false; return route.fulfill({ status: 503, body: '{}' }); }
+    if (req.method() === 'DELETE') {
+      deletes++;
+      items.find(item => req.url().endsWith('/' + item.id)).deleted = true;
+      return route.fulfill({ status: 204 });
+    }
+    const url = new URL(req.url());
+    if (url.pathname.endsWith('/move')) {
+      moves++;
+      const id = url.pathname.split('/').at(-2);
+      const [task] = items.splice(items.findIndex(item => item.id === id), 1);
+      const previous = url.searchParams.get('previous');
+      items.splice(previous ? items.findIndex(item => item.id === previous) + 1 : 0, 0, task);
+      items.forEach((item, index) => { item.position = String(index).padStart(3, '0'); });
+      return route.fulfill({ json: task });
+    }
     const body = req.postDataJSON();
     if (req.method() === 'POST') {
       const task = { id: 'created-' + items.length, status: 'needsAction', ...body };
@@ -40,7 +55,7 @@ try {
     Object.assign(task, body);
     return route.fulfill({ json: task });
   });
-  await page.goto(BASE + '/tarefas/');
+  await page.goto(BASE.replace('127.0.0.1', 'localhost') + '/tarefas/');
   await page.getByRole('button', { name: 'Ativar Face ID', exact: true }).click();
   await page.waitForFunction(() => !!document.querySelector('#taskOverview') || document.querySelector('button')?.textContent === 'Confirmar Face ID');
   const confirm = page.getByRole('button', { name: 'Confirmar Face ID', exact: true });
@@ -139,6 +154,64 @@ try {
   await page.getByRole('button', { name: 'Criar tarefa', exact: true }).click();
   await page.getByText('Tarefa criada.', { exact: true }).waitFor();
   assert.equal(items.at(-1).notes, 'Contexto 🎨\nPrioridade: alta');
+  await page.getByRole('button', { name: 'Reordenar', exact: true }).click();
+  const order = page.locator('.task-order-panel');
+  const first = order.getByRole('button', { name: 'Mover: Nova com notas', exact: true });
+  const last = order.getByRole('button', { name: 'Mover: Revisar projeto', exact: true });
+  await first.waitFor();
+  async function dragToFirst(cancel = false) {
+    const from = await last.boundingBox();
+    const to = await first.boundingBox();
+    const x = from.x + from.width / 2, y = from.y + from.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+        touchPoints: [{ x, y: y + (to.y - y) * i / 8 }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] });
+  }
+  await dragToFirst(true);
+  assert.equal(moves, 0);
+  assert.equal(await order.locator('.task-sort-row .task-title').first().textContent(), 'Nova com notas');
+  await dragToFirst();
+  await page.getByText('Ordem salva.', { exact: true }).waitFor();
+  assert.equal(moves, 1);
+  assert.equal(items[0].title, 'Revisar projeto');
+  await last.press('ArrowDown');
+  await page.getByText('Ordem salva.', { exact: true }).waitFor();
+  assert.equal(moves, 2);
+  assert.equal(items.filter(item => item.status === 'needsAction')[0].title, 'Nova com notas');
+  await last.click();
+  const up = order.getByRole('button', { name: 'Subir: Revisar projeto', exact: true });
+  failSave = true;
+  await up.click();
+  await page.getByText('Não consegui salvar a ordem. Tente novamente.', { exact: true }).waitFor();
+  assert.equal(await order.locator('.task-sort-row .task-title').first().textContent(), 'Nova com notas');
+  await last.click();
+  await up.click();
+  await page.getByText('Ordem salva.', { exact: true }).waitFor();
+  await order.getByRole('button', { name: 'Concluir ordenação' }).click();
+  await page.getByRole('heading', { name: 'Revisar projeto', exact: true }).waitFor();
+  await page.locator('#taskSync').click();
+  await page.getByText('Tarefas sincronizadas.').waitFor();
+  await page.getByRole('heading', { name: 'Revisar projeto', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  const remove = page.getByRole('button', { name: 'Excluir tarefa', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Excluir tarefa?' });
+  await remove.click();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancelar');
+  await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  assert.equal(deletes, 0);
+  await remove.click();
+  failSave = true;
+  const confirmDelete = dialog.getByRole('button', { name: 'Excluir tarefa', exact: true });
+  await confirmDelete.click();
+  await dialog.getByText('Não consegui excluir. Tente novamente.').waitFor();
+  assert.equal(deletes, 0);
+  await confirmDelete.click();
+  await page.getByText('Tarefa excluída.', { exact: true }).waitFor();
+  assert.equal(deletes, 1);
+  await page.getByRole('heading', { name: 'Nova com notas', exact: true }).waitFor();
   await calendar.click();
   await page.screenshot({ path: pastaDeShots('tarefas') + '/calendario.png', fullPage: true });
   assert.deepEqual(errors, []);

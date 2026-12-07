@@ -65,6 +65,7 @@ export async function googleRequest(token, path, method = 'GET', body) {
     throw new Error('Autorize o Google Tasks novamente.');
   }
   if (!res.ok) throw new Error(`Google Tasks respondeu ${res.status}. Confira o acesso e a API do projeto.`);
+  if (method === 'DELETE' || res.status === 204) return;
   return res.json();
 }
 
