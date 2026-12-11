@@ -2,6 +2,7 @@ import { googleRequest, list } from '../js/google-tasks.js';
 import { keyOf, parseKey } from '../js/utils.js';
 
 const marker = 'Caderno ID: ';
+export const CADERNO_LIST_TITLE = 'Caderno';
 const listPath = '/users/@me/lists';
 const taskPath = id => `/lists/${encodeURIComponent(id)}/tasks`;
 const individualTaskPath = (board, id) => `${taskPath(board)}/${encodeURIComponent(id)}`;
@@ -29,13 +30,12 @@ function validDate(date) {
 }
 
 export async function loadBoards(token) {
-  const boards = await list(token, listPath);
-  return Promise.all(boards.map(async board => ({
-    id: board.id,
-    title: board.title,
-    tasks: (await list(token, taskPath(board.id), { maxResults: '100', showCompleted: 'true', showHidden: 'true', showDeleted: 'true' }))
-      .sort(byPosition),
-  })));
+  const boards = (await list(token, listPath)).filter(board => board.title === CADERNO_LIST_TITLE);
+  if (boards.length > 1) throw new Error('Deixe uma única lista chamada Caderno no Google Tasks.');
+  const [board] = boards;
+  if (!board) return [];
+  const tasks = await list(token, taskPath(board.id), { maxResults: '100', showCompleted: 'true', showHidden: 'true', showDeleted: 'true' });
+  return [{ id: board.id, title: board.title, tasks: tasks.sort(byPosition) }];
 }
 
 export function createTask(token, board, title, due, notes) {
@@ -92,9 +92,7 @@ export async function importCaderno(token, records, active = () => true) {
     const boards = await loadBoards(token);
     const pending = migrationPlan(records, boards);
     if (!pending.length || !active()) return 0;
-    const matching = boards.filter(board => board.title === 'Caderno');
-    if (matching.length > 1) throw new Error('Deixe uma única lista chamada Caderno no Google Tasks.');
-    const target = matching[0] || await googleRequest(token, listPath, 'POST', { title: 'Caderno' });
+    const target = boards[0] || await googleRequest(token, listPath, 'POST', { title: CADERNO_LIST_TITLE });
     let imported = 0;
     for (const item of pending) {
       if (!active()) break;

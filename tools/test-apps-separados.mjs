@@ -77,5 +77,16 @@ assert.equal(googleItems[0].due.slice(0, 10), today);
 assert.equal(googleItems[1].due, undefined);
 assert.match(googleItems[1].notes, /Prioridade/);
 await changeTask('google-ficticio', 'caderno-list', googleItems[0].id, { status: 'completed' });
-assert.equal((await loadBoards('google-ficticio'))[0].tasks[0].status, 'completed');
+googleBoards.push({ id: 'other-list', title: 'Geral' });
+const fetchGoogle = globalThis.fetch;
+globalThis.fetch = (url, options) => {
+  assert.doesNotMatch(url, /\/lists\/other-list\/tasks/, 'as tarefas de outras listas não são consultadas');
+  return fetchGoogle(url, options);
+};
+const boards = await loadBoards('google-ficticio');
+assert.deepEqual(boards.map(board => board.id), ['caderno-list']);
+assert.equal(boards[0].tasks[0].status, 'completed');
+assert.equal(await importCaderno('google-ficticio', records), 0);
+googleBoards.push({ id: 'duplicate-list', title: 'Caderno' });
+await assert.rejects(loadBoards('google-ficticio'), /única lista chamada Caderno/);
 console.log('Apps separados OK: acesso cifrado, leitura privada e migração idempotente de tarefas.');

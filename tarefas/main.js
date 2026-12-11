@@ -3,7 +3,7 @@ import { CLIENT_KEY, DEFAULT_CLIENT_ID, loadIdentity, requestGoogleGrant } from 
 import * as biometria from '../js/biometria.js';
 import * as vault from '../js/vault.js';
 import { TASK_EXPORT, openTransfer } from '../js/companion-transfer.js';
-import { loadBoards, createTask, changeTask, changeTaskStatus, deleteTask, moveTask, editorFields, editableNotes, dateOf, highPriority, migrationPlan, importCaderno } from './backend.js';
+import { CADERNO_LIST_TITLE, loadBoards, createTask, changeTask, changeTaskStatus, deleteTask, moveTask, editorFields, editableNotes, dateOf, highPriority, migrationPlan, importCaderno } from './backend.js';
 import { bindCompletionSwipe, taskQueues, taskGroups } from './flow.js';
 import { calendarPanel } from './calendar.js';
 import { listaArrastavel } from '../js/arrastar.js';
@@ -16,7 +16,7 @@ const SYNC_LABEL = 'Sincronizar com Google';
 let grant, faceSecret, syncedAt, syncing, lastCompletion;
 let feedback, feedbackTimer, lastTap, nextCheckAfter = 0;
 const pendingTasks = new Set();
-let boards = [], area = '', filter = 'today', epoch = 0, revision = 0;
+let boards = [], filter = 'today', epoch = 0, revision = 0;
 let snapshotWrite = Promise.resolve();
 let calendarOpen = false, orderMode = false;
 const calendarState = { month: todayKey().slice(0, 7), day: todayKey() };
@@ -49,7 +49,6 @@ function resetSession() {
   epoch++;
   grant = faceSecret = syncedAt = syncing = lastCompletion = null;
   boards = [];
-  area = '';
   filter = 'today';
   calendarOpen = false;
   orderMode = false;
@@ -86,7 +85,8 @@ function lock(message = '') {
       const snapshot = await vault.open(JSON.parse(localStorage.getItem(SNAPSHOT)), secret);
       if (!face.isConnected) return;
       faceSecret = secret;
-      boards = snapshot.boards;
+      const caderno = snapshot.boards.filter(board => board.title === CADERNO_LIST_TITLE);
+      boards = caderno.length === 1 ? caderno : [];
       syncedAt = snapshot.syncedAt;
       grant = snapshot.grant;
       showTasks();
@@ -155,7 +155,6 @@ async function updateBoards(authorized = grant) {
   grant = authorized;
   boards = data;
   syncedAt = Date.now();
-  if (!boards.some(board => board.id === area)) area = '';
   if (lastCompletion && !boards.some(board => board.id === lastCompletion.board.id && board.tasks.some(task =>
     task.id === lastCompletion.task.id && task.status === 'completed' && !task.deleted))) lastCompletion = null;
   void rememberTasks();
@@ -316,7 +315,7 @@ function paintFeedback() {
 function showTasks(message = '', position = overviewPosition()) {
   if (!faceSecret) { lock(); return; }
   const connected = hasSession();
-  const { next, shown } = taskQueues(boards, area, filter, todayKey());
+  const { next, shown } = taskQueues(boards, boards[0]?.id, filter, todayKey());
   const refresh = el(connected ? 'button.task-sync' : 'button.task-sync.primary', {
     id: 'taskSync', 'data-focus': 'sync', type: 'button', text: connected ? 'Sincronizar' : SYNC_LABEL,
     'aria-label': SYNC_LABEL, onclick: async () => {
@@ -328,17 +327,9 @@ function showTasks(message = '', position = overviewPosition()) {
       if (document.querySelector('#taskOverview')) showTasks(result ? 'Tarefas sincronizadas.' : '');
     },
   });
-  const picker = el('select', { 'data-focus': 'list-picker', onchange: event => {
-    if (orderMode && pendingTasks.size) { event.currentTarget.value = area; return; }
-    area = event.currentTarget.value;
-    showTasks();
-  } }, [
-    orderMode ? null : el('option', { value: '', text: 'Todas as listas' }),
-    ...boards.map(board => el('option', { value: board.id, selected: area === board.id, text: board.title })),
-  ]);
   const calendarSlot = el('div.task-calendar-slot', { id: 'taskCalendarSlot', hidden: !calendarOpen });
   const fillCalendar = () => {
-    calendarSlot.replaceChildren(calendarPanel(boards, area, calendarState, {
+    calendarSlot.replaceChildren(calendarPanel(boards, boards[0]?.id, calendarState, {
       row: (task, board) => taskRow(task, board, 'calendar'),
       create: day => editTask(null, null, day), connected: connected && boards.length > 0,
     }));
@@ -368,7 +359,7 @@ function showTasks(message = '', position = overviewPosition()) {
   }
   const surface = overview.querySelector('#taskSurface');
   if (orderMode) {
-    surface.replaceChildren(orderPanel(picker, refresh, connected));
+    surface.replaceChildren(orderPanel(refresh, connected));
   } else surface.replaceChildren(...[
     filter !== 'done' ? nextTaskCard(next, connected) : null,
     el('div.task-toolbar', {}, [
@@ -380,25 +371,24 @@ function showTasks(message = '', position = overviewPosition()) {
     calendarSlot,
     el('section.panel.task-list-panel', { 'aria-labelledby': 'taskListTitle' }, [
       el('div.task-list-header', {}, [
-        el('h2', { id: 'taskListTitle', tabindex: '-1', text: 'Tarefas da lista' }),
+        el('h2', { id: 'taskListTitle', tabindex: '-1', text: CADERNO_LIST_TITLE }),
         connected && boards.length ? el('button.task-order-entry', { type: 'button', text: 'Reordenar', 'data-focus': 'order-entry',
           onclick: () => {
             if (pendingTasks.size || syncing) return;
             revision++;
-            area ||= next?.board.id || boards[0].id;
             orderMode = true;
             showTasks('', null);
             window.scrollTo(0, 0);
             document.querySelector('#taskOrderTitle').focus({ preventScroll: true });
           },
         }) : null,
-        el('label.task-list-picker', {}, [el('span.task-sr-only', { text: 'Lista do Google Tasks' }), picker]),
       ]),
       el('div.tabs.task-filters', { role: 'group', 'aria-label': 'Filtro de tarefas' }, FILTERS.map(([id, text]) => el('button', {
         type: 'button', text, 'data-focus': 'filter-' + id, 'aria-pressed': String(filter === id), onclick: () => { filter = id; showTasks(); },
       }))),
       shown.length ? el('ul.tasks-list', {}, shown.map(({ task, board }) => taskRow(task, board, 'list')))
-        : el('p.muted.task-list-empty', { text: !boards.length && !connected ? 'Sincronize com o Google para carregar suas listas.'
+        : el('p.muted.task-list-empty', { text: !boards.length
+          ? connected ? 'Crie a lista Caderno no Google Tasks ou use Importar do Caderno.' : 'Sincronize com o Google para carregar a lista Caderno.'
           : filter === 'today' ? 'Sem outras tarefas com prazo até hoje.' : filter === 'done' ? 'Nenhuma tarefa concluída nesta lista.' : 'Nenhuma outra tarefa nesse filtro.' }),
     ]),
     el('details.task-settings', { open: position?.settingsOpen }, [
@@ -415,9 +405,8 @@ function showTasks(message = '', position = overviewPosition()) {
   restoreOverview(overview, position);
 }
 
-function orderPanel(picker, refresh, connected) {
-  const board = boards.find(board => board.id === area) || boards[0];
-  if (board) area = board.id;
+function orderPanel(refresh, connected) {
+  const [board] = boards;
   const groups = board ? taskGroups(board).filter(group => group.tasks.length) : [];
   const available = () => hasSession() && !syncing && !pendingTasks.size;
   const groupViews = groups.map(({ parent, title, tasks }) => {
@@ -454,7 +443,7 @@ function orderPanel(picker, refresh, connected) {
       }, [el('span', { 'aria-hidden': 'true', text: '⠿' })]) : null;
       list.append(el('li.task-sort-row', { 'data-id': task.id, 'data-task-row': id }, [
         el('div.task-sort-copy', {}, [el('span.task-title', { text: task.title }),
-          el('p.task-row-meta', { text: taskMeta(task, board, false) })]),
+          el('p.task-row-meta', { text: taskMeta(task) })]),
         handle, handles ? controls : null,
       ]));
     }
@@ -475,7 +464,6 @@ function orderPanel(picker, refresh, connected) {
         },
       }),
     ]),
-    el('label.task-order-picker', {}, ['Lista', picker]),
     connected
       ? el('p.muted.task-order-hint', { id: 'taskOrderHint', text: 'Arraste pela alça ou toque nela para subir ou descer. A ordem é salva no Google Tasks.' })
       : refresh,
@@ -502,15 +490,15 @@ async function saveOrder(board, task, previous) {
     { error: Boolean(error) });
 }
 
-function taskMeta(task, board, includeBoard = true) {
+function taskMeta(task) {
   const due = dateOf(task);
-  return [includeBoard && board.title, due ? humanDay(due) : 'Sem prazo', highPriority(task) ? '⭐ Prioridade alta' : '', editableNotes(task) ? '📝 Notas' : ''].filter(Boolean).join(' · ');
+  return [due ? humanDay(due) : 'Sem prazo', highPriority(task) ? '⭐ Prioridade alta' : '', editableNotes(task) ? '📝 Notas' : ''].filter(Boolean).join(' · ');
 }
 
 function nextTaskCard(next, connected) {
   const heading = el('h2', { id: 'nextTaskTitle', tabindex: '-1', text: 'Próxima tarefa' });
   if (!next) {
-    const hasOpen = filter !== 'open' && taskQueues(boards, area, 'open', todayKey()).next;
+    const hasOpen = filter !== 'open' && taskQueues(boards, boards[0]?.id, 'open', todayKey()).next;
     return el('section.task-focus.task-focus-empty', { 'aria-labelledby': 'nextTaskTitle' }, [
       heading, el('p', { text: boards.length ? 'Nenhuma tarefa pendente neste filtro.' : 'Suas tarefas aparecem aqui depois da sincronização.' }),
       hasOpen ? el('div.task-focus-actions', {}, [el('button.task-focus-edit', {
@@ -533,7 +521,7 @@ function nextTaskCard(next, connected) {
     ]),
     el('div.task-swipe-surface', {}, [
       el('h3', { text: task.title }),
-      el('p.task-focus-meta', { text: taskMeta(task, board) }),
+      el('p.task-focus-meta', { text: taskMeta(task) }),
     ]),
   ]);
   if (connected) bindCompletionSwipe(swipe, hint, complete);
@@ -615,7 +603,7 @@ function taskRow(task, board, region) {
     label: completed ? 'Reabrir' : 'Concluir', className: 'button.task-check', icon: true, focusKey: rowKey + '-check', fallback,
   });
   const title = el('span.task-title', { text: task.title });
-  const metadata = el('span.task-row-meta', { text: taskMeta(task, board, !area) });
+  const metadata = el('span.task-row-meta', { text: taskMeta(task) });
   return el(completed ? 'li.task-row.task-row-done' : 'li.task-row', { 'data-task-row': rowKey }, [
     action,
     el('button.task-open', {
@@ -675,8 +663,9 @@ function editTask(task, board, initialDue = '') {
       status.classList.toggle('error', Boolean(error));
     });
     reconnect.disabled = false;
-    if (updated && !boards.some(item => item.id === (task ? board.id : listInput.value) && (!task || item.tasks.some(item => item.id === task.id && !item.deleted)))) {
-      setError(status, new Error('A lista ou tarefa não está na conta conectada. Volte às listas para conferir.'));
+    const [caderno] = boards;
+    if (updated && (!caderno || (task && (caderno.id !== board.id || !caderno.tasks.some(item => item.id === task.id && !item.deleted))))) {
+      setError(status, new Error(task ? 'A tarefa não está na lista Caderno da conta conectada.' : 'A lista Caderno não está na conta conectada.'));
       return;
     }
     if (updated) {
@@ -688,9 +677,6 @@ function editTask(task, board, initialDue = '') {
     }
   } });
   const submit = el('button.primary', { type: 'submit', text: task ? 'Salvar alterações' : 'Criar tarefa' });
-  const listInput = el('select', { id: 'taskEditList' }, boards.map(item => el('option', {
-    value: item.id, selected: item.id === (board?.id || area), text: item.title,
-  })));
   const form = el('form.panel.stack.task-editor', { onsubmit: async event => {
     event.preventDefault();
     if (submit.disabled || submit.hidden || pendingTasks.has(key)) return;
@@ -702,7 +688,9 @@ function editTask(task, board, initialDue = '') {
     const session = currentSession();
     beginWrite(key);
     try {
-      const listId = task ? board.id : listInput.value;
+      const [caderno] = boards;
+      if (!caderno || (task && caderno.id !== board.id)) throw new Error('Confira a lista Caderno da conta conectada.');
+      const listId = caderno.id;
       const fields = editorFields(task, title.value, due.value, notes.value, priority.value === 'high', task ? progress.value : 'needsAction');
       const saved = await session.request(token => task
         ? changeTask(token, listId, task.id, fields)
@@ -728,17 +716,15 @@ function editTask(task, board, initialDue = '') {
       form.removeAttribute('aria-busy');
     }
   } }, [el('h2', { tabindex: '-1', text: task ? 'Editar tarefa' : 'Nova tarefa' }),
-    task ? el('p.muted', { text: board.title }) : null,
     el('label', { for: 'taskEditTitle', text: 'Título' }), title, emojiPicker(title, 'no título'),
     el('label', { for: 'taskEditNotes', text: 'Notas' }), notes, emojiPicker(notes, 'nas notas'),
     el('label', { for: 'taskEditDue', text: '📅 Prazo' }), due,
     el('div.task-date-shortcuts', { role: 'group', 'aria-label': 'Atalhos de prazo' }, [
       ['Hoje', 0], ['Amanhã', 1], ['Em 1 semana', 7], ['Sem prazo', null],
     ].map(([text, days]) => el('button', { type: 'button', text, onclick: () => { due.value = days === null ? '' : addDays(todayKey(), days); } }))),
-    el('div.task-editor-grid', {}, [
+    el(task ? 'div.task-editor-grid' : 'div.task-editor-grid.task-editor-grid-single', {}, [
       el('div', {}, [el('label', { for: 'taskEditPriority', text: 'Prioridade' }), priority]),
-      task ? el('div', {}, [el('label', { for: 'taskEditStatus', text: 'Estado' }), progress])
-        : el('div', {}, [el('label', { for: 'taskEditList', text: 'Lista' }), listInput]),
+      task ? el('div', {}, [el('label', { for: 'taskEditStatus', text: 'Estado' }), progress]) : null,
     ]),
     el('div.actions', {}, [submit, reconnect, el('button', { type: 'button', text: 'Voltar', onclick: () => showTasks('', position) })]), status, remove]);
   submit.hidden = !hasSession();

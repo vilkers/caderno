@@ -185,6 +185,7 @@ body.tarefas:not(.entry) #app > h1 {
 .task-editor > .actions { margin-top: 8px; }
 .task-editor > .actions .primary { flex: 1; }
 .task-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 4px; }
+.task-editor-grid-single { grid-template-columns: 1fr; }
 .task-editor-grid > div { display: grid; gap: 6px; min-width: 0; }
 .task-date-shortcuts { display: flex; flex-wrap: wrap; gap: 4px; }
 .task-date-shortcuts button { padding-inline: 10px; font-size: .875rem; }
@@ -258,16 +259,6 @@ body.tarefas #app:has(.task-feedback[data-visible='true']) {
   margin-bottom: 10px;
 }
 
-.task-list-picker {
-  min-width: 0;
-  flex-basis: 100%;
-}
-
-.task-list-picker select {
-  max-width: 100%;
-  text-overflow: ellipsis;
-}
-
 .task-order-entry {
   margin-inline-start: auto;
   color: var(--accent);
@@ -277,7 +268,6 @@ body.tarefas #app:has(.task-feedback[data-visible='true']) {
 .task-order-panel { gap: 10px; }
 .task-order-panel .task-list-header { margin: 0; }
 .task-order-panel .primary { font-size: .85rem; }
-.task-order-picker { display: grid; gap: 4px; min-width: 0; }
 .task-order-hint { font-size: .85rem; line-height: 1.4; }
 .task-sort-group h3 { margin-block: 10px 6px; font-size: .85rem; overflow-wrap: anywhere; }
 .task-sort-row {
